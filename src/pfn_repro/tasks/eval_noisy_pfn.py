@@ -18,6 +18,7 @@ Tables (all on fresh functions from `data_seed`, disjoint from training and its 
 - `slices` / `slice_context`: 1-d cuts through a few functions for the figures.
 """
 
+import itertools
 import math
 from typing import Any
 
@@ -259,12 +260,49 @@ def probe_features(model, prior_cfg, ecdf, t, dev, seed) -> pd.DataFrame:
                 "robust_noise_log": rob.mean(1).clamp(min=1e-4).log(),
                 "robust_noise_cv": rob.std(1) / rob.mean(1).clamp(min=1e-4),
             }
+            f.update(oracle_features(prior, x_tr, y_tr, e.f_train[:, :n]))
             frame = props.copy()
             frame["n"] = n
             for k, v in f.items():
                 frame[k] = v.cpu().numpy()
             rows.append(frame)
     return pd.concat(rows, ignore_index=True)
+
+
+ORACLE_F = ["oracle_r2", "oracle_corr_f", "oracle_kurt", "oracle_logscale"]
+
+
+def _corr(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
+    a, b = a - a.mean(1, keepdim=True), b - b.mean(1, keepdim=True)
+    return (a * b).sum(1) / (a.norm(dim=1) * b.norm(dim=1)).clamp(min=1e-12)
+
+
+def oracle_features(prior, x: torch.Tensor, y: torch.Tensor, f: torch.Tensor) -> dict[str, torch.Tensor]:
+    """Information ceilings for the noise probes, from the context's *true* residuals r = y - f (the model
+    never sees f). `oracle_f`: generic residual statistics (knows f): R^2 of log|r| ~ 1 + x + x^2 + f,
+    corr(log|r|, f), kurtosis and log median |r|. `oracle_corr_h` also knows the shape h(x) of the
+    heteroscedastic log-scale and only tests its amplitude: an upper bound on any hetero-vs-homo detector."""
+    r = y - f
+    L = torch.log(r.abs() + 1e-12)
+    A = torch.cat([torch.ones_like(f)[..., None], x, x.square(), f[..., None]], -1)
+    G = A.transpose(1, 2) @ A + 1e-6 * torch.eye(A.shape[-1], device=A.device)
+    coef = torch.linalg.solve(G, A.transpose(1, 2) @ L[..., None])
+    r2 = 1 - (L - (A @ coef)[..., 0]).var(1) / L.var(1).clamp(min=1e-12)
+    rob = ((r.quantile(0.75, 1) - r.quantile(0.25, 1)) / 1.349).clamp(min=1e-12)
+    return {
+        "oracle_r2": r2,
+        "oracle_corr_f": _corr(L, f),
+        "oracle_kurt": (r / rob[:, None]).pow(4).mean(1),
+        "oracle_logscale": torch.log(r.abs().median(1).values + 1e-12),
+        "oracle_corr_h": _corr(L, prior._h_raw(x, f)),
+    }
+
+
+def _auc(score: np.ndarray, y: np.ndarray) -> float:
+    rk = pd.Series(score).rank().to_numpy()
+    n1 = int(y.sum())
+    n0 = len(y) - n1
+    return float((rk[y == 1].sum() - n1 * (n1 + 1) / 2) / (n1 * n0))
 
 
 def _standardize(tr: np.ndarray, te: np.ndarray) -> tuple[torch.Tensor, torch.Tensor]:
@@ -324,10 +362,31 @@ def identifiability(feats: pd.DataFrame, seed: int) -> pd.DataFrame:
         ("log10_snr", "reg", feats.log10_snr, "noisy"),
         ("d_eff", "reg", feats.d_eff.astype(float), None),
     ]
-    for n, df in feats.groupby("n"):
+    oracle_targets = {"regime", "noisy_vs_free", "hetero_vs_homo"}
+    have_oracle = all(c in feats for c in ORACLE_F)
+    for (n, df), fset in itertools.product(feats.groupby("n"), ("model", "oracle_f")):
+        if fset == "oracle_f" and not have_oracle:
+            continue
         split = (df.fn % 2 == 0).to_numpy()
-        X = df[FEATURES].to_numpy()
+        X = df[FEATURES if fset == "model" else ORACLE_F].to_numpy()
+        if fset == "oracle_f" and "oracle_corr_h" in df:
+            m = (df.noisy == 1).to_numpy()
+            yh = df.hetero.to_numpy()[m]
+            rows.append(
+                {
+                    "n": n,
+                    "target": "hetero_vs_homo",
+                    "metric": "auc",
+                    "value": _auc(np.nan_to_num(df.oracle_corr_h.to_numpy()[m]), yh),
+                    "null": 0.5,
+                    "accuracy": np.nan,
+                    "n_test": int(m.sum()),
+                    "features": "oracle_fh",
+                }
+            )
         for name, kind, y_all, subset in targets:
+            if fset != "model" and name not in oracle_targets:
+                continue
             keep = np.ones(len(df), bool) if subset is None else (df[subset] == 1).to_numpy()
             y = y_all.loc[df.index].to_numpy()
             a, b = split & keep, ~split & keep
@@ -344,6 +403,7 @@ def identifiability(feats: pd.DataFrame, seed: int) -> pd.DataFrame:
                         "null": balanced_accuracy(y[b].astype(int), np.full(b.sum(), maj)),
                         "accuracy": float(np.mean(pred == y[b])),
                         "n_test": int(b.sum()),
+                        "features": fset,
                     }
                 )
             else:
@@ -360,6 +420,7 @@ def identifiability(feats: pd.DataFrame, seed: int) -> pd.DataFrame:
                         "null": float(r2_null),
                         "accuracy": np.nan,
                         "n_test": int(b.sum()),
+                        "features": fset,
                     }
                 )
     return pd.DataFrame(rows)
@@ -367,7 +428,9 @@ def identifiability(feats: pd.DataFrame, seed: int) -> pd.DataFrame:
 
 @torch.no_grad()
 def slices(model, prior_cfg, ecdf, t, dev, seed) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """1-d cuts along input 0 through the best reference point, a few functions per regime."""
+    """1-d cuts through the best reference point along each function's first *relevant* input (relevance 1;
+    a cut along an irrelevant input is flat), a few functions per regime. Context points carry their
+    distance to the cut in the other inputs (`dist_off_slice`): their y is f elsewhere, not on the cut."""
     s = t.slices
     rows, ctx = [], []
     for r_i, regime in enumerate(REGIMES):
@@ -378,8 +441,11 @@ def slices(model, prior_cfg, ecdf, t, dev, seed) -> tuple[pd.DataFrame, pd.DataF
             1, prior.latent(prior.x_ref.expand(prior.B, -1, -1)).argmin(1).view(-1, 1, 1).expand(-1, 1, prior.d)
         )
         grid = torch.linspace(0, 1, s.n_grid, device=dev)
+        dim = (prior.relevance == 1.0).float().argmax(1)  # [B] first relevant input
         xg = x_best.expand(-1, s.n_grid, -1).clone()
-        xg[..., 0] = grid
+        xg[torch.arange(prior.B, device=dev), :, dim] = grid.expand(prior.B, -1)
+        other = torch.ones(prior.B, prior.d, dtype=torch.bool, device=dev)
+        other[torch.arange(prior.B, device=dev), dim] = False
         f, sc = prior.latent(xg), prior.noise_scale(xg)
         for n in s.contexts:
             lat, noi = model.forward_both(e.x_train[:, :n], e.y_train[:, :n], xg, prior.active_dim)
@@ -399,12 +465,14 @@ def slices(model, prior_cfg, ecdf, t, dev, seed) -> tuple[pd.DataFrame, pd.DataF
                 )
                 df["regime"], df["fn"], df["n"] = regime, b, n
                 df["family"], df["snr"] = FAMILIES[int(prior.family[b])], float(prior.snr[b])
+                df["slice_dim"], df["d_eff"] = int(dim[b]), int(prior.d_eff[b])
                 rows.append(df)
-                dist = (e.x_train[b, :n, 1:] - x_best[b, :, 1:]).norm(dim=-1) if prior.d > 1 else torch.zeros(n)
+                ob = other[b]
+                dist = (e.x_train[b, :n][:, ob] - x_best[b, :, ob]).norm(dim=-1) if prior.d > 1 else torch.zeros(n)
                 ctx.append(
                     pd.DataFrame(
                         {
-                            "x": e.x_train[b, :n, 0].cpu().numpy(),
+                            "x": e.x_train[b, :n, int(dim[b])].cpu().numpy(),
                             "y": e.y_train[b, :n].cpu().numpy(),
                             "dist_off_slice": dist.cpu().numpy(),
                             "regime": regime,
