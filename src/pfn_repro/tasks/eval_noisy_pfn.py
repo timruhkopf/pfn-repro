@@ -484,6 +484,22 @@ def slices(model, prior_cfg, ecdf, t, dev, seed) -> tuple[pd.DataFrame, pd.DataF
     return pd.concat(rows, ignore_index=True), pd.concat(ctx, ignore_index=True)
 
 
+def summary_metrics(cal: pd.DataFrame, ident: pd.DataFrame) -> dict[str, Any]:
+    """Run-level scalars: calibration per regime and n, model probes, and (separately) the ceilings."""
+    summary: dict[str, Any] = {}
+    for _, g in cal.groupby(["regime", "n"]):
+        regime, n = g.regime.iloc[0], int(g.n.iloc[0])
+        summary[f"nll_latent_{regime}_n{n}"] = float(g.nll_latent.mean())
+        summary[f"cov50_latent_{regime}_n{n}"] = float(g.cov50_latent.mean())
+        summary[f"cov90_latent_{regime}_n{n}"] = float(g.cov90_latent.mean())
+        summary[f"cov90_noisy_{regime}_n{n}"] = float(g.cov90_noisy.mean())
+    for _, r in ident.iterrows():
+        # model probes as probe_*, information ceilings as ceiling_<features>_* (they share target and n)
+        prefix = "probe" if r.features == "model" else f"ceiling_{r.features}"
+        summary[f"{prefix}_{r.target}_n{r.n}"] = float(r.value)
+    return summary
+
+
 def eval_noisy_pfn(cfg: DictConfig, run: Run) -> float:
     t = cfg.task
     dev = device_of(t.device)
@@ -514,13 +530,6 @@ def eval_noisy_pfn(cfg: DictConfig, run: Run) -> float:
     hist = pd.DataFrame({k: pd.Series(v) for k, v in ckpt["history"].items()})
     run.log_table("history", hist)
 
-    summary: dict[str, Any] = {}
-    for _, g in cal.groupby(["regime", "n"]):
-        regime, n = g.regime.iloc[0], int(g.n.iloc[0])
-        summary[f"nll_latent_{regime}_n{n}"] = float(g.nll_latent.mean())
-        summary[f"cov90_latent_{regime}_n{n}"] = float(g.cov90_latent.mean())
-        summary[f"cov90_noisy_{regime}_n{n}"] = float(g.cov90_noisy.mean())
-    for _, r in ident.iterrows():
-        summary[f"probe_{r.target}_n{r.n}"] = float(r.value)
+    summary = summary_metrics(cal, ident)
     run.log_summary(**summary)
     return float(cal.nll_latent.mean())

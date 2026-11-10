@@ -194,3 +194,27 @@ def test_interpolated_noise_tables_match_scipy() -> None:
     err = (interp.noise_table - q).abs() / (1 + q.abs())
     assert float(err.max()) < 1e-3
     assert torch.allclose(interp.unit_noise_var, exact.unit_noise_var, rtol=1e-3)
+
+
+def test_summary_keeps_model_probes_apart_from_the_ceilings():
+    import pandas as pd
+
+    from pfn_repro.tasks.eval_noisy_pfn import summary_metrics
+
+    cal = pd.DataFrame(
+        {
+            "regime": ["free"] * 2,
+            "n": [5, 5],
+            "nll_latent": [0.0, 1.0],
+            "cov50_latent": [0.5, 0.5],
+            "cov90_latent": [0.9, 0.9],
+            "cov90_noisy": [0.9, 0.9],
+        }
+    )
+    ident = pd.DataFrame(
+        {"n": [12, 12], "target": ["noisy_vs_free"] * 2, "features": ["model", "oracle_f"], "value": [0.7, 1.0]}
+    )
+    s = summary_metrics(cal, ident)
+    assert s["probe_noisy_vs_free_n12"] == 0.7
+    assert s["ceiling_oracle_f_noisy_vs_free_n12"] == 1.0
+    assert s["nll_latent_free_n5"] == 0.5 and s["cov50_latent_free_n5"] == 0.5
