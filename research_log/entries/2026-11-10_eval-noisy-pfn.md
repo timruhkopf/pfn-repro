@@ -87,3 +87,27 @@ See the description at the top of `notebooks/07_2026-11-10_eval_noisy_pfn.ipynb`
 - **Speed:** the prior's per-function scipy quantile tables took about 0.15–0.2 s of the 0.23 s training
   step; the model step is about 0.04 s, and GPU utilization was 20%. Added `noise_tables="interp"`
   (precomputed grid, < 1e-3 error, tested); the default stays exact, so existing runs reproduce.
+
+## 4. d = 4 (eval `pilot_20261110-171716`, 17:30)
+
+Same eval code as §3 (commit d0dffc8; checkpoint `noisy_pfn` pilot_20261110-115759 member 1).
+Registered verdict, evaluated in notebook 07: **INCONCLUSIVE**, as at d = 2. Calibration is in band, the
+latent head beats the control, and the identifiability gates fail.
+
+| | d = 2 | d = 4 |
+|---|---|---|
+| latent cov50 at n = 100 (free / hetero / homo) | 0.70 / 0.60 / 0.60 | 0.61 / 0.56 / 0.56 |
+| latent gain over control, n = 100 (hetero / homo), nats | 0.24 / 0.24 | 0.16 / 0.17 |
+| probe at n = 12: noisy vs free / regime / SNR R² | 0.73 / 0.48 / 0.37 | 0.70 / 0.47 / 0.26 |
+| hetero vs homo at n = 48: model / oracle_f / oracle_fh | 0.50 / 0.61 / 0.84 | 0.49 / 0.58 / 0.82 |
+
+- **The overcoverage drops with d.** That fits the resolution cause: in four dimensions the posterior
+  at n = 100 is wider, so it spans more bins.
+- **At n = 48 the model is about 0.1 below oracle_f on hetero vs homo in both dimensions.** So the
+  model, not only the data, limits it at large n (H2 in `noisy_pfn_diag` tests this under a strong
+  amplitude).
+- **Bug found in the run summary.** `probe_<target>_n<n>` was overwritten by the oracle rows: the
+  ceilings share target and n. This affects the summaries of 153500, 171716 and the diag control
+  171800, which show noisy_vs_free = 1.0. The tables, the notebooks and the numbers above were never
+  affected. Fixed in f0c0caf: ceilings are logged as `ceiling_<features>_*`, `cov50_latent` was added,
+  and there is a test.

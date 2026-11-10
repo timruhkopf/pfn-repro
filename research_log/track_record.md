@@ -117,3 +117,12 @@ CPU scratch/sanity runs, then scratch timing probes and one detached pilot sweep
   noise detection is clear at low SNR. Hetero vs homo stays at chance.
 - Fix committed before the d = 4 / 8 evals; gate thresholds unchanged.
 - Notebook 07 executed with a post-hoc section, a verdict and next steps. Stage 1 stays gated.
+
+### 2026-11-10 17:50 — d = 4 pilot eval: INCONCLUSIVE, same picture as d = 2; run-summary bug fixed
+
+- `eval_noisy_pfn` pilot_20261110-171716 on the d = 4 checkpoint. Calibration in band; overcoverage
+  smaller than at d = 2 (consistent with bin resolution); identifiability gates fail.
+- Run summaries logged the oracle ceilings over the model's probe values (tables unaffected). Fixed and
+  tested (f0c0caf).
+- `noisy_pfn_diag` control member evaluated: matches the pilot within 0.014 on coverage. One flag, on
+  hetero vs homo (0.043 on one split), is split noise: 0.491 vs 0.496 over 12 random splits.
