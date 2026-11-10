@@ -14,6 +14,13 @@ changed): `forward(...)` returns the **latent** logits with `.bar_dist` (borders
 acquisition code uses the latent head unchanged, which is the right default for acquisition and for the
 recommendation (latent incumbent; no winner's curse). `forward_both(...)` returns (latent, noisy);
 `.noisy_bar_dist` covers [noisy_lo, noisy_hi]. Context y is clipped to that range before embedding.
+
+Optional third head (`noise_n_bins > 0`; off by default, so older checkpoints load unchanged): a bar head
+over log10 of the robust noise scale s(x), trained on the generator's privileged s (Decoupled PFNs train
+their noise head the same way). Noise-free functions map to the bottom of [noise_lo, noise_hi]. Added
+because the noisy head under-expresses heteroscedasticity: at d = 2, n = 50, the Spearman correlation of
+its implied noise scale with s(x) is 0.18, against 0.36 for a kernel smoother of the model's own latent
+residuals (log 2026-11-10_eval-noisy-pfn §5). `forward_all(...)` returns (latent, noisy, noise or None).
 """
 
 from typing import cast
@@ -38,6 +45,9 @@ class TwoHeadPFN(PFN):
         noisy_lo: float = -1.0,
         noisy_hi: float = 2.0,
         dropout: float = 0.0,
+        noise_n_bins: int = 0,
+        noise_lo: float = -5.0,
+        noise_hi: float = 0.5,
     ):
         super().__init__(max_x_dim, d_model, n_heads, n_layers, d_ff, n_bins, dropout, causal=False)
         self.noisy_lo, self.noisy_hi = noisy_lo, noisy_hi
@@ -46,6 +56,17 @@ class TwoHeadPFN(PFN):
         self.noisy_ln = nn.LayerNorm(d_model)
         self.noisy_head = nn.Linear(d_model, noisy_n_bins)
         self.noisy_bar_dist = BarDistribution(uniform_bin_borders(noisy_n_bins, noisy_lo, noisy_hi))
+        self.noise_lo, self.noise_hi = noise_lo, noise_hi
+        self.noise_head: nn.Linear | None = None
+        if noise_n_bins > 0:
+            self.noise_ln = nn.LayerNorm(d_model)
+            self.noise_head = nn.Linear(d_model, noise_n_bins)
+            self.noise_bar_dist = BarDistribution(uniform_bin_borders(noise_n_bins, noise_lo, noise_hi))
+
+    def noise_target(self, s: torch.Tensor) -> torch.Tensor:
+        """The noise head's target: log10 s, clamped into [noise_lo, noise_hi) (s = 0 -> the bottom bin)."""
+        lo, hi = self.noise_lo, self.noise_hi
+        return torch.log10(s.clamp(min=10.0**lo)).clamp(lo, hi - 1e-6 * (hi - lo))
 
     def _clip_y(self, y: torch.Tensor) -> torch.Tensor:
         return y.clamp(self.noisy_lo, self.noisy_hi)
@@ -66,6 +87,12 @@ class TwoHeadPFN(PFN):
         """-> (latent logits [B, M, n_bins], noisy logits [B, M, noisy_n_bins])."""
         tok = self._test_tokens(x_train, y_train, x_test, n_features, train_key_padding_mask)
         return self.out_head(self.out_ln(tok)), self.noisy_head(self.noisy_ln(tok))
+
+    def forward_all(self, x_train, y_train, x_test, n_features=None, train_key_padding_mask=None):
+        """-> (latent logits, noisy logits, noise logits over log10 s or None without a noise head)."""
+        tok = self._test_tokens(x_train, y_train, x_test, n_features, train_key_padding_mask)
+        nse = self.noise_head(self.noise_ln(tok)) if self.noise_head is not None else None
+        return self.out_head(self.out_ln(tok)), self.noisy_head(self.noisy_ln(tok)), nse
 
     def forward(self, x_train, y_train, x_test, n_features=None, train_key_padding_mask=None, return_hidden=False):
         """Latent logits only: the drop-in surrogate interface (see module docstring)."""

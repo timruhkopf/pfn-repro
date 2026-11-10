@@ -8,3 +8,6 @@ n_bins: 64
 noisy_n_bins: null       # null: same bin width as the latent head over [noisy_lo, noisy_hi]
 noisy_lo: -1.0
 noisy_hi: 2.0
+noise_n_bins: 0          # > 0: a third bar head over log10 s(x), trained with task.trainer.noise_weight
+noise_lo: -5.0
+noise_hi: 0.5

@@ -218,3 +218,43 @@ def test_summary_keeps_model_probes_apart_from_the_ceilings():
     assert s["probe_noisy_vs_free_n12"] == 0.7
     assert s["ceiling_oracle_f_noisy_vs_free_n12"] == 1.0
     assert s["nll_latent_free_n5"] == 0.5 and s["cov50_latent_free_n5"] == 0.5
+
+
+def test_noise_head_trains_loads_and_is_off_by_default(tmp_path) -> None:
+    from pfn_repro.tasks.eval_noisy_pfn import noise_head_median
+
+    assert two_head().noise_head is None  # default: no third head, older checkpoints load unchanged
+    cfg = dict(max_x_dim=2, d_model=32, n_heads=4, n_layers=2, d_ff=64, n_bins=32, noise_n_bins=40)
+    p, m, path = prior(batch=16), TwoHeadPFN(**cfg), tmp_path / "ckpt.pt"
+    e = p.sample_noisy_episode(10, 12)
+    lat, _noi, nse = m.forward_all(e.x_train, e.y_train, e.x_test, p.active_dim)
+    assert nse.shape == (16, 12, 40) and torch.equal(
+        lat, m.forward_both(e.x_train, e.y_train, e.x_test, p.active_dim)[0]
+    )
+    t = m.noise_target(torch.tensor([0.0, 1e-9, 0.01, 10.0]))
+    assert t[0] == t[1] == -5.0 and abs(float(t[2]) + 2) < 1e-6 and float(t[3]) < 0.5
+    out = NoisyPFNTrainer(
+        prior=p,
+        model=m,
+        seed=0,
+        n_steps=120,
+        min_train=2,
+        max_train=15,
+        n_test=32,
+        lr=3e-3,
+        warmup_steps=10,
+        log_every=20,
+        checkpoint_path=path,
+        model_config=cfg,
+        noise_weight=1.0,
+        extra_checkpoint_metadata={"surrogate": "pfn_repro.surrogates.two_head_pfn.TwoHeadPFN"},
+    ).run()
+    h = out["history"]
+    assert h["nll_noise/train"][-1] < h["nll_noise/train"][0]
+    loaded, _ = load_pfn_file(path)
+    s = noise_head_median(loaded, e.x_train, e.y_train, e.x_test, p.active_dim)
+    assert s.shape == (16, 12) and (s > 0).all()
+    with pytest.raises(AssertionError):
+        NoisyPFNTrainer(
+            prior=p, model=two_head(), seed=0, n_steps=1, min_train=2, max_train=5, n_test=4, noise_weight=1.0
+        )

@@ -17,6 +17,7 @@ trainer:
   mixed_precision: false   # bf16 autocast, CUDA only
   latent_weight: 1.0
   noisy_weight: 1.0
+  noise_weight: 0.0        # weight of the noise head NLL (needs surrogate.noise_n_bins > 0)
 validation:
   context_sizes: [5, 20, 50]
   n_functions: 64

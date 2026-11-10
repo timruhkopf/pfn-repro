@@ -60,6 +60,14 @@ def robust_noise_scale(bd, lat: torch.Tensor, nbd, noi: torch.Tensor) -> torch.T
     return (iqr_n.square() - iqr_l.square()).clamp(min=0).sqrt() / 1.349
 
 
+def noise_head_median(model, x_train, y_train, x_test, n_features) -> np.ndarray | None:
+    """The noise head's median of s(x_test) (not log10), or None for a model without a noise head."""
+    if getattr(model, "noise_head", None) is None:
+        return None
+    nse = model.forward_all(x_train, y_train, x_test, n_features)[2].float()
+    return (10.0 ** model.noise_bar_dist.icdf(nse, 0.5)).cpu().numpy()
+
+
 # ---------------------------------------------------------------- sections
 
 
@@ -124,6 +132,7 @@ def calibration(model, prior_cfg, ecdf, t, dev, seed) -> tuple[pd.DataFrame, pd.
                     est, tru = v_est.cpu().numpy(), var_true.cpu().numpy()
                     s_est = robust_noise_scale(bd, lat, nbd, noi).cpu().numpy()
                     s_tru = s_true.cpu().numpy()
+                    s_head = noise_head_median(model, e.x_train[:, :n], e.y_train[:, :n], e.x_test, prior.active_dim)
                     for b in np.flatnonzero(ok):
                         pos = est[b] > 1e-10
                         logr = np.log(est[b][pos] / tru[b][pos]) if pos.any() else np.array([np.nan])
@@ -151,6 +160,18 @@ def calibration(model, prior_cfg, ecdf, t, dev, seed) -> tuple[pd.DataFrame, pd.
                                     pd.Series(s_est[b]).corr(pd.Series(s_tru[b]), method="spearman")
                                     if regime == "hetero"
                                     else np.nan
+                                ),
+                                **(
+                                    {}
+                                    if s_head is None
+                                    else {
+                                        "head_median_log_ratio": float(np.median(np.log(s_head[b] / s_tru[b]))),
+                                        "head_spearman": float(
+                                            pd.Series(s_head[b]).corr(pd.Series(s_tru[b]), method="spearman")
+                                            if regime == "hetero"
+                                            else np.nan
+                                        ),
+                                    }
                                 ),
                             }
                         )
@@ -260,6 +281,10 @@ def probe_features(model, prior_cfg, ecdf, t, dev, seed) -> pd.DataFrame:
                 "robust_noise_log": rob.mean(1).clamp(min=1e-4).log(),
                 "robust_noise_cv": rob.std(1) / rob.mean(1).clamp(min=1e-4),
             }
+            if getattr(model, "noise_head", None) is not None:
+                ls = model.noise_bar_dist.icdf(model.forward_all(x_tr, y_tr, x_p, prior.active_dim)[2].float(), 0.5)
+                f["head_noise_log"] = ls.mean(1)
+                f["head_noise_sd"] = ls.std(1)
             f.update(oracle_features(prior, x_tr, y_tr, e.f_train[:, :n]))
             frame = props.copy()
             frame["n"] = n
@@ -269,6 +294,7 @@ def probe_features(model, prior_cfg, ecdf, t, dev, seed) -> pd.DataFrame:
     return pd.concat(rows, ignore_index=True)
 
 
+HEAD_FEATURES = ["head_noise_log", "head_noise_sd"]  # only with a noise head (noise_n_bins > 0)
 ORACLE_F = ["oracle_r2", "oracle_corr_f", "oracle_kurt", "oracle_logscale"]
 
 
@@ -368,7 +394,7 @@ def identifiability(feats: pd.DataFrame, seed: int) -> pd.DataFrame:
         if fset == "oracle_f" and not have_oracle:
             continue
         split = (df.fn % 2 == 0).to_numpy()
-        X = df[FEATURES if fset == "model" else ORACLE_F].to_numpy()
+        X = df[(FEATURES + [c for c in HEAD_FEATURES if c in df]) if fset == "model" else ORACLE_F].to_numpy()
         if fset == "oracle_f" and "oracle_corr_h" in df:
             m = (df.noisy == 1).to_numpy()
             yh = df.hetero.to_numpy()[m]
