@@ -150,3 +150,23 @@ readout for the selector, and it is an auxiliary signal for the shared backbone.
 default (`surrogate.noise_n_bins=0`), so older checkpoints load unchanged. Model, trainer, eval readouts
 (`head_spearman`, `head_median_log_ratio`, probe features `head_noise_log` / `head_noise_sd`) and a test
 are in the next commit; smoke-trained and smoke-evaluated end to end.
+
+## §6 d = 8 (2026-11-10 21:00–21:40)
+
+- The first eval (`pilot_20261110-202805`, d = 8 checkpoint `noisy_pfn/pilot_20261110-115759/2`) FAILED in
+  `oracle_features`: `torch.linalg.solve: the input matrix is singular`.
+  - **Cause:** the residual regression log|r| ~ 1 + x + x² + f has 2d + 2 = 18 columns at d = 8. Contexts
+    with replicates and n ≤ 18 made the float32 ridge-1e-6 normal equations numerically singular. Reproduced
+    offline (seed 0, batch 128, n = 8 and 16).
+  - **Fix (761a5de):** float64 minimum-norm least squares (pinv). It gives the same fit for full-rank designs;
+    rank-deficient ones get R² ≈ 1, an uninformative feature, as before at d = 2 for n ≤ 6. The regression
+    test fails on the old code and passes on the new.
+  - **Check:** the d = 2 ceilings of evals run after the fix equal those before it (0.599 / 0.742 for both
+    strong-amplitude diag members).
+- The rerun `pilot_20261110-210323` is DONE:
+  - latent cov50 at n = 100 is 0.57 / 0.54 / 0.53;
+  - the latent head beats the control by 0.13 nats at n = 100;
+  - probes at n = 12: noisy vs free 0.70, regime 0.47;
+  - Spearman(robust scale, s(x)) at n = 100: 0.03 (d = 4: 0.04, d = 2: 0.25).
+- Notebook 07 re-executed with d = 2, 4 and 8. Its bin-resolution diagnosis was later refuted by notebook 08
+  and is corrected in its reading.
