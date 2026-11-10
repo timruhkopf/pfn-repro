@@ -36,6 +36,11 @@ ei = arm_scores("ei", pfn.bar_dist, logits, y_tr.min(1).values, ucb_quantile=0.9
 | `02_*_mf_prior_1d` | the multi-fidelity prior: learning curves over a 1-d configuration, how a context is allocated |
 | `03_*_pfn_quality` | `pfn_large` vs `pfn_smoke`: NLL, calibration, ranking, cost; 1-d PPD heatmaps |
 | `04_*_alpha_pfn` | the alpha-PFN pair: training, gates, 1-d behaviour, agreement with standard acquisitions |
+| `05_*_tabpfn_bnn` | TabPFN-v2-style surrogate vs the PFNs4BO-style PFN on the BNN prior at equal steps (#1) |
+| `06_*_noisy_pfn` | the noisy two-headed PFN (#3): prior (noise regimes, families, SNR), model, training curves |
+| `07_*_eval_noisy_pfn` | Stage-0 evaluation at d = 2, 4, 8: calibration, latent-vs-control NLL, noise readouts, probes vs oracle ceilings, 1-d slices; root causes of what fails |
+| `08_*_noisy_pfn_diag` | diagnostics: H1 latent bin resolution (500 vs 2000 bins) and H2 heteroscedasticity under a stronger amplitude prior |
+| `09_*_noisy_pfn_aux` | an auxiliary noise head over log10 s(x): does it track the noise profile, at what cost |
 
 ## Quickstart
 

@@ -310,10 +310,13 @@ def oracle_features(prior, x: torch.Tensor, y: torch.Tensor, f: torch.Tensor) ->
     heteroscedastic log-scale and only tests its amplitude: an upper bound on any hetero-vs-homo detector."""
     r = y - f
     L = torch.log(r.abs() + 1e-12)
-    A = torch.cat([torch.ones_like(f)[..., None], x, x.square(), f[..., None]], -1)
-    G = A.transpose(1, 2) @ A + 1e-6 * torch.eye(A.shape[-1], device=A.device)
-    coef = torch.linalg.solve(G, A.transpose(1, 2) @ L[..., None])
-    r2 = 1 - (L - (A @ coef)[..., 0]).var(1) / L.var(1).clamp(min=1e-12)
+    A = torch.cat([torch.ones_like(f)[..., None], x, x.square(), f[..., None]], -1).double()
+    # minimum-norm least squares in float64: with 2d + 2 columns the design is rank-deficient whenever
+    # n <= 2d + 2 (n = 8 at d = 8 made the former normal-equations solve fail as singular); R^2 is then ~1
+    # for every function, i.e. an uninformative feature, as it already was at d = 2 for n <= 6
+    Ld = L.double()
+    coef = torch.linalg.pinv(A) @ Ld[..., None]
+    r2 = (1 - (Ld - (A @ coef)[..., 0]).var(1) / Ld.var(1).clamp(min=1e-12)).float()
     rob = ((r.quantile(0.75, 1) - r.quantile(0.25, 1)) / 1.349).clamp(min=1e-12)
     return {
         "oracle_r2": r2,

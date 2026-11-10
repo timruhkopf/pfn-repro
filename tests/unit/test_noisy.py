@@ -8,7 +8,7 @@ from pfn_repro.checkpoints import load_pfn_file
 from pfn_repro.priors.noisy_bnn import FAMILIES, REGIMES, NoisyBNNPrior
 from pfn_repro.surrogates import SURROGATES
 from pfn_repro.surrogates.two_head_pfn import TwoHeadPFN
-from pfn_repro.tasks.eval_noisy_pfn import balanced_accuracy, fit_logistic, fit_ridge
+from pfn_repro.tasks.eval_noisy_pfn import balanced_accuracy, fit_logistic, fit_ridge, oracle_features
 from pfn_repro.training.noisy_trainer import NoisyPFNTrainer
 
 
@@ -258,3 +258,15 @@ def test_noise_head_trains_loads_and_is_off_by_default(tmp_path) -> None:
         NoisyPFNTrainer(
             prior=p, model=two_head(), seed=0, n_steps=1, min_train=2, max_train=5, n_test=4, noise_weight=1.0
         )
+
+
+@pytest.mark.parametrize("n", [8, 16, 30])
+def test_oracle_ceiling_features_survive_rank_deficient_designs(n: int) -> None:
+    """d = 8: 18 design columns and contexts with replicates; the former float32 normal-equations solve
+    raised "singular" here (seed 0: n = 8, element 95; n = 16, element 16), failing the d = 8 eval."""
+    p = prior(batch=128, d=8, seed=0)
+    p.reset(regime="hetero")
+    e = p.sample_noisy_episode(n, 1)
+    out = oracle_features(p, e.x_train, e.y_train, e.f_train)
+    assert all(bool(torch.isfinite(v).all()) for v in out.values())
+    assert bool(((out["oracle_r2"] > -1e-3) & (out["oracle_r2"] < 1 + 1e-3)).all())
