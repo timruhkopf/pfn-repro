@@ -126,3 +126,19 @@ CPU scratch/sanity runs, then scratch timing probes and one detached pilot sweep
   tested (f0c0caf).
 - `noisy_pfn_diag` control member evaluated: matches the pilot within 0.014 on coverage. One flag, on
   hetero vs homo (0.043 on one split), is split noise: 0.491 vs 0.496 over 12 random splits.
+
+### 2026-11-10 23:15 — d = 8 eval, noisy_pfn_diag read (H1 NO-GO, H2 INCONCLUSIVE), noisy_pfn_long launched
+
+- **d = 8 eval.** The first run (pilot_20261110-202805) FAILED: the oracle residual regression hit a singular
+  float32 solve. Fixed in 761a5de (float64 minimum-norm least squares), with a regression test that fails
+  before the fix. The rerun pilot_20261110-210323 is DONE: calibration in band, the same picture as d = 4,
+  and noise-profile tracking gone above d = 2. Notebook 07 updated.
+- **noisy_pfn_diag**, all 4 members evaluated, notebook 08:
+  - control passes;
+  - **H1 NO-GO.** 2000 bins change nothing. The widths are identical, so the overcoverage is
+    underconfidence in the high-information corner, not resolution. Notebook 07's diagnosis is corrected.
+  - **H2 INCONCLUSIVE.** The model is within 0.02 of a context-only ceiling (plug-in and leave-one-out
+    residual probes). The registered oracle_f reference needs the true f.
+- **noisy_pfn_long** pre-registered (notebook 10) and launched on ulysses, testing the two candidates the diag
+  description named: 120k steps and fp32.
+- Decisions for Tim are listed in notebook 08's reading. Stage 1 stays gated.
