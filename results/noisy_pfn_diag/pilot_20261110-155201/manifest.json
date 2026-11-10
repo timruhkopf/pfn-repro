@@ -18,13 +18,12 @@
  "created": "2026-11-10T15:52:01",
  "editable_dependencies": {},
  "status_counts": {
-  "DONE": 3,
-  "STARTED": 1
+  "DONE": 4
  },
  "first_start": "2026-11-10T15:52:03",
- "last_end": "2026-11-10T20:06:29",
- "wall_h": 4.239,
+ "last_end": "2026-11-10T21:50:34",
+ "wall_h": 5.973,
  "device_h": 0.0,
- "snapshot_created": "2026-11-10T22:01:38",
+ "snapshot_created": "2026-11-10T23:01:33",
  "sweep_dir": "runs/noisy_pfn_diag/pilot_20261110-155201"
 }
