@@ -47,3 +47,43 @@ See the description at the top of `notebooks/07_2026-11-10_eval_noisy_pfn.ipynb`
   - an information ceiling for hetero vs homo (the probe on oracle residuals y − f);
   - re-evaluate the d = 2 checkpoint with the fixed probe as a separate, labelled run;
   - check large-n calibration.
+
+## §3 Pilot re-eval, d = 2, and two root causes (2026-11-10)
+
+- `pilot_20261110-153500` (laptop CPU, commit 49c0ab7; snapshot `results/eval_noisy_pfn/pilot_20261110-153500`).
+  It re-evaluates the same d = 2 checkpoint with the amended class-balanced probe, the oracle information
+  ceilings (`oracle_f`: knows f; `oracle_fh`: also knows the hetero shape h) and slices along a relevant
+  input. Data seeds are as in §2, so calibration, total variance and martingale are identical to §2.
+  Verdict under the registered thresholds: still INCONCLUSIVE.
+- **Ceilings at n = 12 / 48** (balanced accuracy; oracle_fh is an AUC):
+
+  | target | model | oracle_f | oracle_fh |
+  |---|---|---|---|
+  | regime | 0.48 / 0.56 | 0.67 / 0.68 | — |
+  | hetero vs homo | 0.47 / 0.50 | 0.53 / 0.61 | 0.72 / 0.84 |
+  | noisy vs free | 0.73 / 0.84 | 1.0 (trivial: residuals are exactly 0) | — |
+
+  - The registered regime gate (0.70 at n = 12) is above what even an oracle that knows f reaches. Under
+    the current prior, hetero vs homo is not identifiable at n = 12, so the gate is mis-specified for this
+    prior.
+  - The model sits near oracle_f on hetero. Whether it could learn heteroscedasticity at all is open:
+    tested in `noisy_pfn_diag` (notebook 08, H2).
+- **Root cause of the large-n overcoverage: bin resolution.** Checked post-hoc on the d = 2 checkpoint
+  (128 functions per regime, 64 test points). Central-50% coverage by interval width:
+  - interval ≥ 5 bins wide: 0.47–0.55 (nominal);
+  - interval < 5 bins wide: 0.66–0.78.
+
+  The median width at n = 100 is 2.9 bins (noise-free) and 9.5 bins (homo). Within-bin uniform mass
+  inflates intervals narrower than a few bins of 0.002. Tested with 2000 bins in `noisy_pfn_diag` (H1).
+- **Slices fixed** (notebook 07 §6). Cuts along input 0 were flat whenever input 0 is irrelevant
+  (relevance ≤ 0.05; 3 of 9 panels). Off-cut context points were drawn without explanation. Now:
+  - cuts along the first relevant input;
+  - a legend and a distance colour scale;
+  - SNR omitted for noise-free functions;
+  - a figure across n.
+
+  Also visible: a spurious narrow lower mode of the latent interval near a context point (noise-free,
+  d_eff = 1, x ≈ 0.95).
+- **Speed:** the prior's per-function scipy quantile tables took about 0.15–0.2 s of the 0.23 s training
+  step; the model step is about 0.04 s, and GPU utilization was 20%. Added `noise_tables="interp"`
+  (precomputed grid, < 1e-3 error, tested); the default stays exact, so existing runs reproduce.

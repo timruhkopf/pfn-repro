@@ -36,6 +36,7 @@ optimum off where the points are. Test points: uniform, near context points, and
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import itertools
 import math
@@ -56,6 +57,22 @@ FAMILIES = ("gauss", "student_t", "contaminated", "skew")
 
 # Quantile table of the unit noise: u on a logit-spaced grid, dense in the tails (1e-4 .. 1 - 1e-4).
 _U_GRID = torch.sigmoid(torch.linspace(-9.21, 9.21, 2049, dtype=torch.float64))
+_N_PARAM_GRID = 257
+
+
+@functools.cache
+def _family_grid(family: str, rng: tuple[float, float]) -> tuple[torch.Tensor, torch.Tensor]:
+    """Normalized unit-noise quantile tables [K, U] and variances [K] on a parameter grid over `rng`
+    (float64, CPU, computed once per process). The same normalization as `_build_noise_tables`."""
+    u = _U_GRID.numpy()
+    params = np.linspace(rng[0], rng[1], 1 if family == "gauss" else _N_PARAM_GRID)
+    tabs, var = [], []
+    for a in params:
+        dist = stats.norm() if family == "gauss" else stats.t(a) if family == "student_t" else stats.skewnorm(a)
+        robust = (dist.ppf(0.75) - dist.ppf(0.25)) / 1.349
+        tabs.append((dist.ppf(u) - dist.mean()) / robust)
+        var.append(dist.var() / robust**2)
+    return torch.tensor(np.stack(tabs)), torch.tensor(np.asarray(var))
 
 
 @dataclass
@@ -96,6 +113,7 @@ class NoisyBNNPrior:
         skew_alpha_range: tuple[float, float] = (3.0, 10.0),
         hetero_amp_max: float = math.log(10.0) / 4,
         hetero_width: int = 16,
+        noise_tables: str = "exact",
         coupling_range: tuple[float, float] = (0.0, 0.0),
         n_ref: int = 512,
         # contexts
@@ -129,6 +147,8 @@ class NoisyBNNPrior:
         self.t_df_range, self.contam_rate_range = tuple(t_df_range), tuple(contam_rate_range)
         self.contam_range, self.skew_alpha_range = tuple(contam_range), tuple(skew_alpha_range)
         self.hetero_amp_max, self.hetero_width = hetero_amp_max, hetero_width
+        assert noise_tables in ("exact", "interp"), noise_tables
+        self.noise_tables = noise_tables
         self.coupling_range, self.n_ref = tuple(coupling_range), n_ref
         self.p_bo_context, self.bo_init_frac, self.bo_rounds = p_bo_context, tuple(bo_init_frac), bo_rounds
         self.p_local, self.local_scales = p_local, tuple(local_scales)
@@ -305,7 +325,14 @@ class NoisyBNNPrior:
         return c * z_f + (1 - c.abs()) * h
 
     def _build_noise_tables(self) -> None:
-        """Per function: quantile table of the unit noise (mean 0, IQR / 1.349 = 1) and its variance."""
+        """Per function: quantile table of the unit noise (mean 0, IQR / 1.349 = 1) and its variance.
+        `noise_tables="exact"`: scipy per function (a Python loop, ~0.15 s per batch of 64 on the CPU,
+        most of a training step). `"interp"`: linear interpolation in the family parameter between
+        normalized tables precomputed once on a 257-point grid over its range (max error ~1e-4 of the unit
+        scale, `tests/unit/test_noisy.py`), on the device."""
+        if self.noise_tables == "interp":
+            self._interp_noise_tables()
+            return
         u = _U_GRID.numpy()
         fam = self.family.cpu().numpy()
         df, alpha = self.t_df.cpu().double().numpy(), self.skew_alpha.cpu().double().numpy()
@@ -322,6 +349,37 @@ class NoisyBNNPrior:
             var[b] = dist.var() / robust**2
         self.noise_table = torch.as_tensor(tables, dtype=torch.float32, device=self.device)
         self.unit_noise_var = torch.as_tensor(var, dtype=torch.float32, device=self.device)
+
+    def _interp_noise_tables(self) -> None:
+        grids = {
+            "gauss": _family_grid("gauss", (0.0, 0.0)),
+            "student_t": _family_grid("student_t", self.t_df_range),
+            "skew": _family_grid("skew", self.skew_alpha_range),
+        }
+        dev = self.device
+        tables = torch.empty(self.B, _U_GRID.numel(), device=dev)
+        var = torch.empty(self.B, device=dev)
+        fam = self.family
+        for name, param, (lo, hi) in (
+            ("gauss", None, (0.0, 0.0)),
+            ("student_t", self.t_df, self.t_df_range),
+            ("skew", self.skew_alpha, self.skew_alpha_range),
+        ):
+            T, V = (g.to(dev) for g in grids[name])
+            if name == "gauss":
+                m = fam != FAMILIES.index("student_t")
+                m &= fam != FAMILIES.index("skew")  # gauss and contaminated (the contamination is added later)
+                tables[m], var[m] = T[0].float(), V[0].float()
+                continue
+            m = fam == FAMILIES.index(name)
+            if not bool(m.any()):
+                continue
+            pos = ((param[m].double() - lo) / (hi - lo)).clamp(0, 1) * (T.shape[0] - 1)
+            i = pos.floor().long().clamp(max=T.shape[0] - 2)
+            w = (pos - i)[:, None]
+            tables[m] = ((1 - w) * T[i] + w * T[i + 1]).float()
+            var[m] = ((1 - w[:, 0]) * V[i] + w[:, 0] * V[i + 1]).float()
+        self.noise_table, self.unit_noise_var = tables, var
 
     # ------------------------------------------------------------------ evaluation
     def latent(self, x: torch.Tensor) -> torch.Tensor:

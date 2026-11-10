@@ -1,0 +1,29 @@
+{
+ "id": "pilot_20261110-153500",
+ "experiment": "eval_noisy_pfn",
+ "stage": "pilot",
+ "kind": "grid",
+ "command": "just run local pilot experiment=eval_noisy_pfn task.checkpoint=/home/ruhkopf/PycharmProjects/pfn-repro-noisy/runs/noisy_pfn/pilot_20261110-115759/0/checkpoint.pt task.device=cpu",
+ "overrides": [
+  "experiment=eval_noisy_pfn",
+  "task.checkpoint=/home/ruhkopf/PycharmProjects/pfn-repro-noisy/runs/noisy_pfn/pilot_20261110-115759/0/checkpoint.pt",
+  "task.device=cpu"
+ ],
+ "backend": "local",
+ "commit": "49c0ab784e6e3c02bb5c59029115b59f5fc0576c",
+ "branch": "exp/3-noisy-bnn-pfn",
+ "tag": "sweep/eval_noisy_pfn/pilot_20261110-153500",
+ "allow_dirty": false,
+ "host": "ruhkopf-XPS-15-9510",
+ "created": "2026-11-10T15:35:00",
+ "editable_dependencies": {},
+ "status_counts": {
+  "DONE": 1
+ },
+ "first_start": "2026-11-10T15:35:02",
+ "last_end": "2026-11-10T15:43:42",
+ "wall_h": 0.144,
+ "device_h": 0.0,
+ "snapshot_created": "2026-11-10T15:43:50",
+ "sweep_dir": "runs/eval_noisy_pfn/pilot_20261110-153500"
+}

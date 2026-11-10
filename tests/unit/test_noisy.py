@@ -183,3 +183,14 @@ def test_balanced_probe_does_not_collapse_to_the_majority_class() -> None:
     flat = fit_logistic(X[:2000], y[:2000], X[2000:], 2, balanced=False)
     bal = fit_logistic(X[:2000], y[:2000], X[2000:], 2)
     assert balanced_accuracy(y[2000:], bal) > balanced_accuracy(y[2000:], flat) + 0.05
+
+
+def test_interpolated_noise_tables_match_scipy() -> None:
+    kw = dict(batch=64, n_ref=16, ecdf_sorted=torch.linspace(-2, 2, 50)[None])
+    exact = prior(seed=5, **kw)
+    interp = prior(seed=5, noise_tables="interp", **kw)
+    assert torch.equal(exact.family, interp.family) and torch.equal(exact.t_df, interp.t_df)
+    q = exact.noise_table
+    err = (interp.noise_table - q).abs() / (1 + q.abs())
+    assert float(err.max()) < 1e-3
+    assert torch.allclose(interp.unit_noise_var, exact.unit_noise_var, rtol=1e-3)

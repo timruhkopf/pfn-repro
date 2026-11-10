@@ -18,6 +18,7 @@ contam_range: [-0.5, 1.5]
 skew_alpha_range: [3.0, 10.0]
 hetero_amp_max: 0.5756463              # ln(10) / 4: scale ratio up to 10 across +-2 std of h
 hetero_width: 16
+noise_tables: exact                    # exact (scipy per function) | interp (precomputed grid; ~300x faster, error < 1e-3)
 coupling_range: [0.0, 0.0]             # optional noise-f coupling (off)
 n_ref: 512
 p_bo_context: 0.5
