@@ -21,6 +21,9 @@ their noise head the same way). Noise-free functions map to the bottom of [noise
 because the noisy head under-expresses heteroscedasticity: at d = 2, n = 50, the Spearman correlation of
 its implied noise scale with s(x) is 0.18, against 0.36 for a kernel smoother of the model's own latent
 residuals (log 2026-11-10_eval-noisy-pfn §5). `forward_all(...)` returns (latent, noisy, noise or None).
+With `noise_detach=True` the noise head reads the test tokens through a stop-gradient: the backbone trains
+exactly as without the head (it is created last, so the other parameters' initialisation is unchanged too),
+and the head measures how much of s(x) the backbone already represents, at no cost to the other heads.
 """
 
 from typing import cast
@@ -48,6 +51,7 @@ class TwoHeadPFN(PFN):
         noise_n_bins: int = 0,
         noise_lo: float = -5.0,
         noise_hi: float = 0.5,
+        noise_detach: bool = False,
     ):
         super().__init__(max_x_dim, d_model, n_heads, n_layers, d_ff, n_bins, dropout, causal=False)
         self.noisy_lo, self.noisy_hi = noisy_lo, noisy_hi
@@ -56,7 +60,7 @@ class TwoHeadPFN(PFN):
         self.noisy_ln = nn.LayerNorm(d_model)
         self.noisy_head = nn.Linear(d_model, noisy_n_bins)
         self.noisy_bar_dist = BarDistribution(uniform_bin_borders(noisy_n_bins, noisy_lo, noisy_hi))
-        self.noise_lo, self.noise_hi = noise_lo, noise_hi
+        self.noise_lo, self.noise_hi, self.noise_detach = noise_lo, noise_hi, noise_detach
         self.noise_head: nn.Linear | None = None
         if noise_n_bins > 0:
             self.noise_ln = nn.LayerNorm(d_model)
@@ -91,7 +95,9 @@ class TwoHeadPFN(PFN):
     def forward_all(self, x_train, y_train, x_test, n_features=None, train_key_padding_mask=None):
         """-> (latent logits, noisy logits, noise logits over log10 s or None without a noise head)."""
         tok = self._test_tokens(x_train, y_train, x_test, n_features, train_key_padding_mask)
-        nse = self.noise_head(self.noise_ln(tok)) if self.noise_head is not None else None
+        nse = None
+        if self.noise_head is not None:
+            nse = self.noise_head(self.noise_ln(tok.detach() if self.noise_detach else tok))
         return self.out_head(self.out_ln(tok)), self.noisy_head(self.noisy_ln(tok)), nse
 
     def forward(self, x_train, y_train, x_test, n_features=None, train_key_padding_mask=None, return_hidden=False):

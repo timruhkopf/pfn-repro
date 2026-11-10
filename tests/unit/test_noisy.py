@@ -270,3 +270,34 @@ def test_oracle_ceiling_features_survive_rank_deficient_designs(n: int) -> None:
     out = oracle_features(p, e.x_train, e.y_train, e.f_train)
     assert all(bool(torch.isfinite(v).all()) for v in out.values())
     assert bool(((out["oracle_r2"] > -1e-3) & (out["oracle_r2"] < 1 + 1e-3)).all())
+
+
+def test_detached_noise_head_leaves_the_other_heads_training_unchanged(tmp_path) -> None:
+    """noise_detach=True: same initialisation and the same training trajectory for every other parameter as a
+    model without a noise head (stop-gradient, the head created last, the head clipped as its own group)."""
+    cfg = dict(max_x_dim=2, d_model=32, n_heads=4, n_layers=2, d_ff=64, n_bins=32)
+    out = {}
+    for name, extra, w in [("plain", {}, 0.0), ("detached", {"noise_n_bins": 40, "noise_detach": True}, 1.0)]:
+        torch.manual_seed(0)
+        m = TwoHeadPFN(**cfg, **extra)
+        NoisyPFNTrainer(
+            prior=prior(batch=16),
+            model=m,
+            seed=0,
+            n_steps=30,
+            min_train=2,
+            max_train=15,
+            n_test=32,
+            lr=3e-3,
+            warmup_steps=5,
+            log_every=10,
+            grad_clip=0.5,
+            noise_weight=w,
+            checkpoint_path=tmp_path / f"{name}.pt",
+            model_config=cfg | extra,
+        ).run()
+        out[name] = m
+    plain, det = out["plain"].state_dict(), out["detached"].state_dict()
+    assert det["noise_head.weight"].abs().sum() > 0
+    for k, v in plain.items():
+        assert torch.equal(v, det[k]), k

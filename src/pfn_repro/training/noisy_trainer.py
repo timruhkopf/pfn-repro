@@ -22,6 +22,16 @@ class NoisyPFNTrainer(PFNTrainer):
         assert noise_weight == 0 or getattr(self.model, "noise_head", None) is not None, \
             "noise_weight > 0 needs a model with a noise head (surrogate.noise_n_bins > 0)"
 
+    def clip_groups(self) -> list[list[torch.nn.Parameter]]:
+        """A detached noise head is clipped on its own, so the backbone's clipping (and so its training) is
+        exactly that of a model without the head."""
+        m = self.model
+        if getattr(m, "noise_head", None) is None or not getattr(m, "noise_detach", False):
+            return super().clip_groups()
+        head = {id(q) for q in [*m.noise_ln.parameters(), *m.noise_head.parameters()]}
+        return [[q for q in m.parameters() if id(q) not in head],
+                [q for q in m.parameters() if id(q) in head]]
+
     def sample_batch(self, step: int, n_train: int, generator: torch.Generator) -> tuple[dict, torch.Tensor]:
         self.prior.reset()
         e = self.prior.sample_noisy_episode(n_train, self.n_test)

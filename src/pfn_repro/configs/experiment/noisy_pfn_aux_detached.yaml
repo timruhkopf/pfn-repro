@@ -1,0 +1,11 @@
+# @package _global_
+# Follow-up to noisy_pfn_aux (notebook 09, registered there before launch): the noise head behind a
+# stop-gradient. The backbone, latent and noisy heads then train exactly as the no-head baseline (the
+# noisy_pfn_diag control: same initialisation, data and clipping; tests/unit/test_noisy.py), so the cost is
+# zero by construction and the head measures how much of s(x) the backbone already represents.
+defaults:
+  - noisy_pfn_aux
+surrogate: {noise_detach: true}
+task:
+  trainer:
+    noise_weight: 1.0

@@ -139,6 +139,10 @@ class PFNTrainer:
         }, tmp)
         tmp.replace(self.checkpoint_path)  # atomic: a crash mid-save keeps the previous checkpoint
 
+    def clip_groups(self) -> list[list[torch.nn.Parameter]]:
+        """Parameter groups clipped to `grad_clip` separately. Default: one group, all parameters."""
+        return [list(self.model.parameters())]
+
     def run(self) -> dict:
         optimizer = torch.optim.AdamW(self.model.parameters(), lr=self.lr)
         scheduler = torch.optim.lr_scheduler.LambdaLR(
@@ -190,8 +194,10 @@ class PFNTrainer:
 
             optimizer.zero_grad(set_to_none=True)
             loss.backward()
-            grad_norm = (torch.nn.utils.clip_grad_norm_(self.model.parameters(), self.grad_clip).item()
-                         if self.grad_clip else float("nan"))
+            grad_norm = float("nan")
+            if self.grad_clip:  # per group; the first group's norm is the one logged
+                norms = [torch.nn.utils.clip_grad_norm_(g, self.grad_clip).item() for g in self.clip_groups()]
+                grad_norm = norms[0]
             optimizer.step()
             scheduler.step()
 
