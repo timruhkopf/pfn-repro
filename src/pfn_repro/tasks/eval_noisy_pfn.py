@@ -273,16 +273,21 @@ def _standardize(tr: np.ndarray, te: np.ndarray) -> tuple[torch.Tensor, torch.Te
     return torch.tensor((tr - mu) / sd, dtype=torch.float64), torch.tensor((te - mu) / sd, dtype=torch.float64)
 
 
-def fit_logistic(x_tr, y_tr, x_te, n_classes: int, l2: float = 1e-2) -> np.ndarray:
+def fit_logistic(x_tr, y_tr, x_te, n_classes: int, l2: float = 1e-2, balanced: bool = True) -> np.ndarray:
+    """Multinomial logistic probe -> predicted classes. `balanced`: class weights n / (K n_c), so that the
+    argmax targets balanced accuracy. Without them the probe predicts the majority class under imbalance
+    (noisy : free = 4 : 1). The d = 2 pilot eval ran unweighted; see log 2026-11-10_eval-noisy-pfn §2."""
     xa, xb = _standardize(x_tr, x_te)
     W = torch.zeros(xa.shape[1] + 1, n_classes, dtype=torch.float64, requires_grad=True)
     ya = torch.tensor(y_tr)
+    counts = np.bincount(np.asarray(y_tr), minlength=n_classes).clip(min=1)
+    cw = torch.tensor(len(y_tr) / (n_classes * counts) if balanced else np.ones(n_classes), dtype=torch.float64)
     opt = torch.optim.LBFGS([W], max_iter=200, line_search_fn="strong_wolfe")
 
     def closure():
         opt.zero_grad()
         logits = torch.cat([xa, torch.ones(len(xa), 1, dtype=torch.float64)], 1) @ W
-        loss = torch.nn.functional.cross_entropy(logits, ya) + l2 * W[:-1].square().sum()
+        loss = torch.nn.functional.cross_entropy(logits, ya, weight=cw) + l2 * W[:-1].square().sum()
         loss.backward()
         return loss
 

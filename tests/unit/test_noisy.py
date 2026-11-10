@@ -174,3 +174,12 @@ def test_probes_recover_planted_signal_and_nulls_stay_at_chance() -> None:
 
 def test_regimes_listed_once() -> None:
     assert REGIMES == ("free", "homo", "hetero") and len(set(FAMILIES)) == 4
+
+
+def test_balanced_probe_does_not_collapse_to_the_majority_class() -> None:
+    rng = np.random.default_rng(1)
+    y = (rng.random(4000) < 0.8).astype(int)  # 4 : 1, as noisy : free
+    X = np.c_[y * 0.6 + rng.normal(0, 1, 4000), rng.normal(size=(4000, 2))]
+    flat = fit_logistic(X[:2000], y[:2000], X[2000:], 2, balanced=False)
+    bal = fit_logistic(X[:2000], y[:2000], X[2000:], 2)
+    assert balanced_accuracy(y[2000:], bal) > balanced_accuracy(y[2000:], flat) + 0.05

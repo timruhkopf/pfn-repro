@@ -108,3 +108,12 @@ CPU scratch/sanity runs, then scratch timing probes and one detached pilot sweep
   The same suite passes outside the hook (105 passed, 4 skipped). Branch not pushed yet (needs Tim's call
   on bypassing the hook); template fix: run the template tests' git calls with GIT_DIR / GIT_INDEX_FILE /
   GIT_WORK_TREE removed from the environment.
+
+### 2026-11-10 14:55 — d = 2 pilot eval: INCONCLUSIVE; probe bug found and fixed for d = 4 / 8
+
+- `eval_noisy_pfn` pilot_20261110-142918 on the d = 2 checkpoint. Registered verdict INCONCLUSIVE:
+  calibration passes, all identifiability gates fail.
+- The registered probe collapses to the majority class (unweighted logistic). With class weights,
+  noise detection is clear at low SNR. Hetero vs homo stays at chance.
+- Fix committed before the d = 4 / 8 evals; gate thresholds unchanged.
+- Notebook 07 executed with a post-hoc section, a verdict and next steps. Stage 1 stays gated.
