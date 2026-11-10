@@ -5,7 +5,9 @@ the true s(x_test) against:
   rob      the eval's robust scale sqrt(IQR_noisy^2 - IQR_latent^2)/1.349 at x_test
   iqr_n    noisy-head IQR alone at x_test
   near     rob, restricted to test points within 0.1 of a context point
-Usage: uv run --extra cpu python scripts/diagnostics/hetero_tracking.py <noisy_pfn checkpoint.pt>
+  head     the noise head's median (models with a noise head only)
+Usage: uv run --extra cpu python scripts/diagnostics/hetero_tracking.py <checkpoint.pt> [<out.parquet>]
+(the parquet holds one row per function and n, for notebooks that cannot load checkpoints)
 Log 2026-11-10_eval-noisy-pfn §5; motivates the noise head (noisy_pfn_aux).
 """
 
@@ -17,7 +19,7 @@ import torch
 
 from pfn_repro.checkpoints import load_pfn_file
 from pfn_repro.priors.noisy_bnn import ASSETS, FAMILIES
-from pfn_repro.tasks.eval_noisy_pfn import _prior, bar_moments, robust_noise_scale
+from pfn_repro.tasks.eval_noisy_pfn import _prior, bar_moments, noise_head_median, robust_noise_scale
 
 torch.set_num_threads(8)
 model, ckpt = load_pfn_file(sys.argv[1], "cpu")
@@ -57,6 +59,7 @@ with torch.no_grad():
             orc, dist = smooth(e.x_test, xtr, (ytr - e.f_train[:, :n]).abs().clamp(min=1e-8).log(), mask)
             plug, _ = smooth(e.x_test, xtr, (ytr - mu_l[:, m:]).abs().clamp(min=1e-8).log(), mask)
             dist = dist.numpy()
+            head = noise_head_median(model, xtr, ytr, e.x_test, prior.active_dim)
             for b in np.flatnonzero(ok):
                 near = dist[b] < 0.1
                 rows.append(
@@ -68,10 +71,14 @@ with torch.no_grad():
                         "rob": sp(rob[b], s_true[b]),
                         "iqr_n": sp(iqr_n[b], s_true[b]),
                         "rob_near": sp(rob[b][near], s_true[b][near]) if near.sum() > 10 else np.nan,
+                        "head": sp(head[b], s_true[b]) if head is not None else np.nan,
+                        "fn": 2 * 10_000 + c * chunk + int(b),
                     }
                 )
 D = pd.DataFrame(rows)
 D["strong"] = D.amp > D.amp.median()
-cols = ["oracle", "plugin", "rob", "iqr_n", "rob_near"]
+cols = ["oracle", "plugin", "rob", "iqr_n", "rob_near", "head"]
+if len(sys.argv) > 2:
+    D.assign(checkpoint=sys.argv[1]).to_parquet(sys.argv[2])
 print(D.groupby("n")[cols].mean().round(3))
 print(D.groupby(["strong", "n"])[cols].mean().round(3))
