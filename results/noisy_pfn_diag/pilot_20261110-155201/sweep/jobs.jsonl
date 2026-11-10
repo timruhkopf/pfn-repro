@@ -1,0 +1,4 @@
+{"member": 0, "overrides": ["experiment=noisy_pfn_diag", "surrogate.n_bins=500", "prior.hetero_amp_max=0.5756463"]}
+{"member": 1, "overrides": ["experiment=noisy_pfn_diag", "surrogate.n_bins=500", "prior.hetero_amp_max=1.1512925"]}
+{"member": 2, "overrides": ["experiment=noisy_pfn_diag", "surrogate.n_bins=2000", "prior.hetero_amp_max=0.5756463"]}
+{"member": 3, "overrides": ["experiment=noisy_pfn_diag", "surrogate.n_bins=2000", "prior.hetero_amp_max=1.1512925"]}

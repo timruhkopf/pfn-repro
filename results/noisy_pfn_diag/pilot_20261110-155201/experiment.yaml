@@ -1,0 +1,24 @@
+# @package _global_
+# Diagnostics of the noise PFN (issue #3; notebook 08): latent bin resolution x heteroscedastic strength,
+# d = 2. Sweep: surrogate.n_bins=500,2000 prior.hetero_amp_max=0.5756463,1.1512925 (2 x 2).
+# Same backbone, budget and data as the noisy_pfn pilot at d = 2, except the interpolated noise tables
+# (prior.noise_tables=interp, ~2x faster training); the 500-bin / default-amplitude member is the control
+# that this changes nothing.
+defaults:
+  - /prior: noisy_bnn
+  - /surrogate: two_head_pfn
+  - override /task: train_noisy_pfn
+prior: {noise_tables: interp}
+surrogate: {d_model: 256, n_heads: 8, n_layers: 6, d_ff: 1024, n_bins: 500}
+task:
+  device: cuda
+  x_dim: 2
+  batch_size: 64
+  trainer:
+    n_steps: 40000
+    warmup_steps: 1000
+    log_every: 500
+    save_every: 5000
+    mixed_precision: true
+  validation:
+    every_n_steps: 2500

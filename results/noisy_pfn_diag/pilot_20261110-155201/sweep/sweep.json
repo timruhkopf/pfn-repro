@@ -1,0 +1,22 @@
+{
+ "id": "pilot_20261110-155201",
+ "experiment": "noisy_pfn_diag",
+ "stage": "pilot",
+ "kind": "grid",
+ "command": "just sweep detached pilot experiment=noisy_pfn_diag surrogate.n_bins=500,2000 prior.hetero_amp_max=0.5756463,1.1512925",
+ "overrides": [
+  "experiment=noisy_pfn_diag",
+  "surrogate.n_bins=500,2000",
+  "prior.hetero_amp_max=0.5756463,1.1512925"
+ ],
+ "backend": "detached",
+ "commit": "8766d2270d8c8725b87ee54bd53de6470005a58c",
+ "branch": "HEAD",
+ "tag": "sweep/noisy_pfn_diag/pilot_20261110-155201",
+ "allow_dirty": false,
+ "dirty_paths": [],
+ "editable_dependencies": {},
+ "host": "ulysses",
+ "created": "2026-11-10T15:52:01",
+ "n_members": 4
+}
