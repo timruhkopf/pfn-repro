@@ -1,0 +1,1 @@
+{"member": 0, "overrides": ["experiment=noisy_pfn_long", "task.trainer.n_steps=40000", "task.trainer.mixed_precision=false"]}

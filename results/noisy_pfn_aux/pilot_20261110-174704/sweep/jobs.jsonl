@@ -1,0 +1,2 @@
+{"member": 0, "overrides": ["experiment=noisy_pfn_aux", "task.trainer.noise_weight=0.25"]}
+{"member": 1, "overrides": ["experiment=noisy_pfn_aux", "task.trainer.noise_weight=1.0"]}

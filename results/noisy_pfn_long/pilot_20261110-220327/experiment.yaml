@@ -1,0 +1,11 @@
+# @package _global_
+# Is the large-n latent overcoverage of the noise PFN undertraining, or a bf16 precision limit? (issue #3;
+# notebook 10). Follows the H1 NO-GO of noisy_pfn_diag (notebook 08): 2000 bins left the overcoverage and the
+# interval widths unchanged. The diag control (500 bins, default amplitude, d = 2) with one change per run:
+#   long:  task.trainer.n_steps=120000 (this file's default; 3x the control's 40k)
+#   fp32:  task.trainer.n_steps=40000 task.trainer.mixed_precision=false
+defaults:
+  - noisy_pfn_diag
+task:
+  trainer:
+    n_steps: 120000

@@ -1,0 +1,20 @@
+{
+ "id": "pilot_20261110-220327",
+ "experiment": "noisy_pfn_long",
+ "stage": "pilot",
+ "kind": "grid",
+ "command": "just run detached pilot experiment=noisy_pfn_long",
+ "overrides": [
+  "experiment=noisy_pfn_long"
+ ],
+ "backend": "detached",
+ "commit": "a690b94733e503129027c1b86972461133ccf9f0",
+ "branch": "HEAD",
+ "tag": "sweep/noisy_pfn_long/pilot_20261110-220327",
+ "allow_dirty": false,
+ "dirty_paths": [],
+ "editable_dependencies": {},
+ "host": "ulysses",
+ "created": "2026-11-10T22:03:27",
+ "n_members": 1
+}

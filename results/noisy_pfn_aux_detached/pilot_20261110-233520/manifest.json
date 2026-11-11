@@ -1,0 +1,27 @@
+{
+ "id": "pilot_20261110-233520",
+ "experiment": "noisy_pfn_aux_detached",
+ "stage": "pilot",
+ "kind": "grid",
+ "command": "just run detached pilot experiment=noisy_pfn_aux_detached",
+ "overrides": [
+  "experiment=noisy_pfn_aux_detached"
+ ],
+ "backend": "detached",
+ "commit": "d6e5b26f6b57d0c987c1fc5aa5162bdc133e038b",
+ "branch": "HEAD",
+ "tag": "sweep/noisy_pfn_aux_detached/pilot_20261110-233520",
+ "allow_dirty": false,
+ "host": "ulysses",
+ "created": "2026-11-10T23:35:20",
+ "editable_dependencies": {},
+ "status_counts": {
+  "DONE": 1
+ },
+ "first_start": "2026-11-10T23:35:22",
+ "last_end": "2026-11-11T02:10:55",
+ "wall_h": 2.592,
+ "device_h": 0.0,
+ "snapshot_created": "2026-11-11T08:30:33",
+ "sweep_dir": "runs/noisy_pfn_aux_detached/pilot_20261110-233520"
+}
