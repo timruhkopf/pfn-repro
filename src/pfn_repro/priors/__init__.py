@@ -8,6 +8,8 @@ whose state the trainer checkpoints).
 
 - `bnn.BNNPrior`: BO functions from random deep tanh networks, y on the training ECDF scale (PFNs4BO).
 - `mf.MFPrior`: learning curves over (configuration, fidelity) (ifBO's FT-PFN prior).
+- `rff_gp.RFFGPPrior`: GP functions (SE-ARD) via random Fourier features, FIBO's pretraining prior
+  (arXiv:2505.23913), y on its marginal-CDF scale; `rff_gp.sample_optimum_pairs` gives FIBO's (x*, D) pairs.
 """
 
 from typing import Any
@@ -41,6 +43,12 @@ def build_prior(
         from .mf import MFPrior
 
         return MFPrior(
+            batch_size=batch_size, x_dim=x_dim, variable_dim_min=variable_dim_min, seed=seed, device=device, **params
+        )
+    if name == "rff_gp":
+        from .rff_gp import RFFGPPrior
+
+        return RFFGPPrior(
             batch_size=batch_size, x_dim=x_dim, variable_dim_min=variable_dim_min, seed=seed, device=device, **params
         )
     raise ValueError(f"unknown prior {name!r}")
