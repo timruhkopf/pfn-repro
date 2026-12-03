@@ -15,7 +15,7 @@ def small_mf_ecdf(tmp_path, monkeypatch):
     monkeypatch.setattr(MFBNN, "_ecdfs", {})
 
 
-@pytest.mark.parametrize("name", ["bnn", "mf"])
+@pytest.mark.parametrize("name", ["bnn", "mf", "rff_gp"])
 def test_episode_interface(name: str) -> None:
     prior = build_prior(name, batch_size=3, x_dim=2, seed=0, variable_dim_min=1)
     x_tr, y_tr, x_te, y_te = prior.sample_episode(7, 5)
@@ -27,7 +27,7 @@ def test_episode_interface(name: str) -> None:
     assert bool((x_tr[..., n_real:] == 0).all())  # real features packed first, the rest zero
 
 
-@pytest.mark.parametrize("name", ["bnn", "mf"])
+@pytest.mark.parametrize("name", ["bnn", "mf", "rff_gp"])
 def test_seeded_priors_are_reproducible(name: str) -> None:
     a = build_prior(name, batch_size=2, x_dim=2, seed=7).sample_episode(5, 3)
     b = build_prior(name, batch_size=2, x_dim=2, seed=7).sample_episode(5, 3)

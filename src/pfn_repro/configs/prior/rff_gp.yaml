@@ -1,0 +1,7 @@
+# GP prior via random Fourier features (FIBO, arXiv:2505.23913, App. C): RFFGPPrior in priors/rff_gp.py.
+# lengthscale / outputscale (γ²) hyperpriors are the paper's; n_rff is ours (the paper does not state m).
+name: rff_gp
+n_rff: 1024
+lengthscale_range: [0.01, 5.0]
+outputscale_range: [1.0, 2.0]
+y_scale: cdf

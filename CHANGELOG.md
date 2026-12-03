@@ -3,6 +3,14 @@
 Semantic versioning on the public surface: import paths, registry names, golden outputs
 (docs/dependency_guide.md). Sections: Breaking / Added / Fixed.
 
+## Unreleased
+
+### Added
+- Prior `rff_gp` (`priors.rff_gp.RFFGPPrior`, `configs/prior/rff_gp.yaml`): GP functions (SE-ARD) via random
+  Fourier features with FIBO's hyperpriors (arXiv:2505.23913, App. C), y on its marginal-CDF scale; `optimum()`
+  (multi-start L-BFGS-B) and `sample_optimum_pairs` (FIBO's (x*, D) pairs, optional uniform-x* rejection).
+  Issue #7.
+
 ## v0.2.0 (2026-10-22)
 
 ### Added
