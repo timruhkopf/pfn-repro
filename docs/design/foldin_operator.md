@@ -1,0 +1,274 @@
+# Fold-in operators for PFNs: design notes
+
+Dec 7, 2026 · @Tim
+
+## Problem: a standard PFN has no single decodable context state
+
+A fold-in operator U: (H\_D, z) → H\_{D∪{z}} needs a target state that holds everything a query needs. A standard PFN does not have one.
+
+- In each layer l, context tokens attend to each other, and query tokens attend to the context tokens of that same layer. Queries therefore read the context layer by layer, not at the end.
+- The loss sits only on the query outputs of the last layer. The context tokens' last-layer outputs H^L\_D are read by nothing and receive no gradient. Nothing forces them to be informative.
+- The real representation of D is the whole stack of per-layer keys and values, (K^l, V^l) for l = 1…L. It is a per-layer cache, not one state.
+
+Two consequences follow. Targeting H^L of F(D∪{z}) means targeting an untrained quantity. Targeting the whole stack means L states per point, and representations are not unique: any invertible re-mixing that later layers undo gives the same predictions.
+
+The fix is to change how the PFN is built and trained, so that one memory is sufficient for every query by construction, and to define the fold-in target in output space (next sections).
+
+## Architecture: encoder–decoder with one memory
+
+Split the PFN into an encoder that only sees the context and a decoder that only reads the encoder's final output. The encoder's final output M\_D then is, by construction, everything any query can use.
+
+1. **Encoder.** Context tokens e\_i = embed(x\_i, y\_i) pass through context-only self-attention. Its final output is the memory M\_D, one vector per context point.
+2. **Decoder.** A query token q = embed(x\_q) runs its own stack (or loop) of layers. Each layer cross-attends to the same M\_D and has its own MLP. There is no query–query attention, so queries stay independent.
+3. **Head.** A bar-distribution readout on the decoder output, as in a standard PFN.
+
+Why this answers the decodability question: the loss on query predictions flows back only through M\_D. Any information about D that queries need has to be in M\_D, so M\_D is trained to be a sufficient memory for the prior's predictive. This is the natural fold-in target, defined up to what the decoder can tell apart.
+
+What it costs: queries lose the per-layer view of the context. The first experiment is whether an encoder–decoder PFN matches a standard PFN at equal compute. The causal autoregressive buffer paper ([Hassan et al. 2025](https://doi.org/10.48550/arXiv.2510.09477)) also encodes the context once and caches it, but on the standard architecture. Whether one final memory loses accuracy against per-layer reading is untested.
+
+&#91;embedded content: encoder–decoder PFN with a fixed-point memory and fold-in\]
+
+The encoder loop solves for the memory once; a new observation re-enters the same loop from the old solution; queries only ever read the cached memory.
+
+## Fixed-point encoder: fold-in as warm-started root finding
+
+If the encoder is a contracting loop, the memory is the unique solution of an equation that depends only on the set D. Folding in a point then means re-solving that equation from a good first guess, and consistency and order-independence come for free.
+
+### Step 1: the encoder as an equation, not a stack
+
+Take one weight-tied block Φ (context self-attention plus MLP). It sees the current states h (one per context point) and the raw embeddings e, re-injected every loop. One loop is:
+
+```latex
+h^{k+1} = T_e(h^k) = h^k + \alpha\,\Phi(h^k, e)
+```
+
+The memory is the state where further loops change nothing, the fixed point h\* with Φ(h\*, e) = 0. Write M\_D = h\*(D).
+
+### Step 2: contraction makes the fixed point unique
+
+Suppose T\_e shrinks distances: ‖T\_e(a) − T\_e(b)‖ ≤ ρ‖a − b‖ with ρ < 1. Then there is exactly one fixed point, and iterating from any start reaches it geometrically:
+
+```latex
+\lVert h^{k} - h^{*} \rVert \le \rho^{k}\, \lVert h^{0} - h^{*} \rVert
+```
+
+The start only changes how many loops you need, never where you end up.
+
+### Step 3: the fixed point depends only on the set
+
+Φ is permutation-equivariant and e is the set of embeddings. So h\*(D) is a function of the set D alone, not of the order points arrived in or of the starting state.
+
+### Step 4: fold-in is the same equation, started close to its solution
+
+Adding z = (x, y) gives a new equation with n + 1 tokens. Its unique solution h\*(D ∪ {z}) is the target. Start from the old solution with the new token appended and iterate:
+
+```latex
+h^{0} = [\,h^{*}(D)\,;\; e_z\,] \;\longrightarrow\; h^{*}(D \cup \{z\})
+```
+
+The old points' states need only small corrections, so the initial error is small and few loops suffice. There is no separate operator U to learn: U is Φ iterated from a good guess.
+
+### What you get for free at convergence
+
+- **Consistency.** Fold-in and cold start reach the same h\*(D ∪ {z}).
+- **Exchangeability.** Insertion order cannot matter, because the solution depends only on the set.
+- **No drift.** Each fold-in re-solves the full equation, anchored to the raw embeddings, so earlier truncation errors are corrected rather than accumulated.
+- **Adaptive compute.** Loops needed ≈ log(initial error) / log(1/ρ). A surprising observation moves the solution further and takes more loops, which gives a free surprise signal.
+
+All remaining error comes from stopping early, bounded by ρ^K times the initial distance.
+
+### Analogy: warm-started conjugate gradients
+
+A GP posterior mean solves (K + σ²I)α = y. After a new point, you can run conjugate gradients from zero or from the old α padded with one zero. Both reach the same α; the warm start takes fewer iterations. The fixed-point encoder is the learned version of that.
+
+### The decoder in this design
+
+Because M\_D is frozen once solved, the decoder reads the same memory in every one of its own K\_q loops. Queries are always fresh tokens, so new locations cost one decoder pass against a cached memory. The per-iteration bar-distribution readout with geometric weights belongs here, on the decoder loops.
+
+### What can break it
+
+- **Contraction limits expressiveness.** ρ < 1 restricts the map; ρ near 1 converges slowly. LoopICL needed residual scaling α = 1/L to extrapolate in depth ([Balef & Eggensperger 2026](https://doi.org/10.48550/arXiv.2609.36108)).
+- **Without contraction, all guarantees go.** Several fixed points, or none, bring back order dependence and hysteresis. Tying plus input injection alone do not guarantee a unique fixed point; it has to be trained for (see the failure-modes section).
+- **Remedies to test:** small α, spectral normalisation of Φ, a Jacobian penalty, and monitoring the residual ‖Φ(h, e)‖ as a convergence check.
+- **Per-loop cost is unchanged.** Each loop is still O(n²) over all context tokens; only the number of loops shrinks.
+
+## Training
+
+Train on insertion sequences from the prior, with every loss in output space, and get gradients either by truncated backpropagation or by implicit differentiation.
+
+### Losses
+
+1. **Predictive NLL.** Bar-distribution NLL of held-out query points, decoded from the memory after each insertion. With the per-iteration readout, apply it at every decoder loop with geometric weights.
+2. **Output-space consistency.** On the same query points, the KL between predictions decoded from a warm, K\_warm-loop fold-in and from a cold, fully converged solve of the same set. It penalises stopping early, not representations that differ.
+3. **Order check (optional).** Insert the same set in two orders and penalise the KL between their predictions. At an exact fixed point it is zero; in training it measures how far from convergence K\_warm leaves you.
+4. **Residual monitor.** Log ‖Φ(h, e)‖ at the end of each solve. It is the direct check of convergence and of contraction.
+
+```latex
+\mathcal{L} = \sum_t \Big[ -\log q\big(y_q \mid x_q, M^{\text{warm}}_{D_t}\big) + \lambda\, \mathrm{KL}\big(q(\cdot \mid x_q, M^{\text{cold}}_{D_t}) \,\Vert\, q(\cdot \mid x_q, M^{\text{warm}}_{D_t})\big) \Big]
+```
+
+### Data
+
+Sample f from the prior, then a sequence of points D\_1 ⊂ D\_2 ⊂ … ⊂ D\_T. Cold-solve D\_1, then insert one point (or a batch) at a time with K\_warm loops, applying the losses at every step. The sequence can be uniform or the on-policy BO-like contexts from the earlier notes.
+
+### Gradients through many loops
+
+- **Full backpropagation through time** keeps every loop's activations. Memory grows with the total number of loops across all insertions, which is too much for long sequences.
+- **Truncated BPTT** runs the forward pass through all loops but backpropagates only through the last k. Earlier states are treated as constants (detached). Memory scales with k, not with the total; the price is that gradients ignore how early loops shaped later ones. LoopICL used a window of k = 5 in its long-context stage ([Balef & Eggensperger 2026](https://doi.org/10.48550/arXiv.2609.36108)).
+- **Implicit differentiation**, as in deep equilibrium models ([Bai et al. 2019](https://doi.org/10.48550/arXiv.1909.01377), not read in full): at an exact fixed point the gradient follows from a linear system in the Jacobian of Φ, so memory is constant in the number of loops. It fits this design best, because the memory is defined as a fixed point.
+
+For insertion sequences, a practical mix is: implicit gradients within each solve, and detaching the memory between insertions after every few steps.
+
+## Joint predictions: fold-in versus the causal buffer
+
+A PFN outputs marginals; the chain rule turns them into joints, and each factor needs the previous outcomes in the conditioning set. The causal autoregressive buffer already makes that cheap. Fold-in's case rests on what the buffer gives up: updating the old context, and order-invariance.
+
+```latex
+p(y_1, \dots, y_K \mid x_{1:K}, D) = \prod_{k=1}^{K} p\big(y_k \mid x_k,\, D \cup \{(x_j, y_j)\}_{j<k}\big)
+```
+
+Re-encoding D plus the earlier outcomes for every factor is the slow baseline. The buffer ([Hassan et al. 2025](https://doi.org/10.48550/arXiv.2510.09477)) encodes D once and caches it. Generated targets enter a buffer, attend to the cached context and to earlier buffered targets under a causal mask, and the cost of K steps falls from O(K(N+K)²) to O(N² + NK + K²). They report up to 20× faster joint sampling and one-pass joint density evaluation, with training that mixes set-based and buffered modes through masked attention.
+
+| Property | Causal buffer | Fold-in (fixed point) |
+| --- | --- | --- |
+| Old context updated by new points | No: by design, information flows out of the cached context but never back | Yes: every context state is re-solved |
+| Order-invariance of the joint | No: likelihoods depend on buffer order; the authors average over orderings | Yes, at convergence |
+| Cost per added point | One new token attends to N + K | K\_warm loops over all N + K tokens |
+| Joint density of K given outcomes | One pass (teacher-forced) | K sequential solves |
+| State after a real observation | Merge the buffer back into the context by re-encoding | The new memory is the next BO step's context |
+| Status | Published, ICLR 2026 | Proposal |
+
+The buffer is the zero-loop limit of fold-in: freeze the old states and let only the new token attend. Fold-in adds loops that propagate the new point back into the context. That matters when one observation should change how all others are read, for example by shifting the inferred lengthscale or noise level.
+
+This gives a clean head-to-head experiment. On a GP prior, where exact joints exist, compare buffer and fold-in on joint sample quality (energy score, or the KL to the exact Gaussian joint) against wall-clock time, and test both for order-invariance. A hybrid is the likely practical answer: buffer for many cheap within-step fantasies, fold-in to commit real observations.
+
+## Lookahead acquisitions: what to expect
+
+Expect modest gains. One-step lookahead such as KG and entropy search is established and worth computing exactly under the PFN. Multi-step lookahead plateaus after a few steps and suffers from model error, so it should be an experiment, not the paper's premise.
+
+### How knowledge gradient works
+
+KG values an observation by how much it would raise the best posterior mean, which is what you would recommend if you stopped:
+
+```latex
+\alpha_{\mathrm{KG}}(x; D) = \mathbb{E}_{y \sim p(y \mid x, D)}\big[\tau(D \cup \{(x, y)\}) - \tau(D)\big], \qquad \tau(D) = \max_{x'} \mathbb{E}[y \mid x', D]
+```
+
+It looks one step ahead, but it rewards information that changes the recommendation, not only high outcomes. The Monte Carlo estimate is nested: sample N outcomes y at x, re-condition on each, and maximise the posterior mean over M points x'. That is N·M work per candidate, inside an outer optimisation over x.
+
+### What PFNs4BO did
+
+PFNs4BO trains the PFN to output KG directly, with no fantasies at prediction time ([Müller et al. 2023](https://doi.org/10.48550/arXiv.2305.17535)).
+
+1. A mode of the PFN learns the distribution of posterior means across x, and τ(D) is approximated by its upper 0.1% quantile.
+2. A second mode, selected by a style embedding, is trained to predict that quantity after adding (x, y), giving KG in one forward pass.
+3. KG trained better in few dimensions. On the four HPO-B search spaces with three or fewer dimensions, a coin flip between KG and EI at each step beat plain EI.
+4. The authors name larger search spaces and multi-step lookahead as future work.
+
+So PFNs4BO amortised one-step KG, in low dimensions only. It is the same strategy as α-PFN for entropy search: one network per acquisition.
+
+### Is multi-step lookahead worth it
+
+The literature supports caution. Lookahead depends more and more on a possibly misspecified model, and errors accumulate with depth; Yue & Kontar derive the rollout horizon from that effect ([Yue & Kontar 2019](https://doi.org/10.48550/arXiv.1911.01004), not read in full). One-shot multi-step trees made lookahead practical for GPs and report gains from a few steps that plateau beyond that ([Jiang et al. 2020](https://doi.org/10.48550/arXiv.2006.15779), not read in full).
+
+One point favours PFNs, as a hypothesis to test. GP lookahead usually fixes hyperparameters inside fantasies, so the simulated learner never adapts. A PFN's posterior already averages over its hyperprior, so a fantasised fold-in includes hyperparameter learning. That removes one source of lookahead error. Prior misspecification remains and still compounds with depth.
+
+### How fold-in computes it
+
+For each candidate x: draw N fantasies y\_j, fold each into the memory with K\_warm loops, decode posterior means at M points x' against each new memory, take the max, and average. The cost is N fold-ins plus N·M cheap decoder queries per candidate, and every candidate and fantasy runs in one batch. Entropy search follows the same pattern, with an x\* head (FIBO-style) or a grid estimate of p(x\*) decoded from each fantasised memory.
+
+The contrast with amortisation: PFNs4BO and α-PFN learn one acquisition each and add a second approximation. Fold-in computes any lookahead acquisition against the PFN's own posterior, slower per candidate, with an error you can measure as consistency against a cold solve.
+
+## Batch BO: what caching buys and what fold-in adds
+
+A cached memory alone speeds up every acquisition optimisation. Fold-in adds cheap, context-updating fantasies for sequential batch construction, and joint samples for Monte Carlo batch acquisitions.
+
+### Where the time goes today
+
+In FIBO's benchmark, PFNs4BO built batches by sequential simulation and took about 129 s per run at q = 50 on prior functions and 348 s on chemistry tasks. FIBO took about 0.13–0.17 s and GP-EI about 8–11 s ([Carvalho et al. 2025](https://doi.org/10.48550/arXiv.2505.23913)). The PFNs4BO number grows with q because it runs a full acquisition optimisation and a re-conditioning for every point in the batch. How much of that is context encoding is not reported.
+
+### What caching alone buys
+
+Acquisition optimisation scores many candidates against the same context. With a cached memory, each score is a decoder pass only. This needs no fold-in and helps sequential BO too, so it is the baseline any fold-in result must beat.
+
+### What fold-in adds
+
+1. **Cheap sequential simulation.** Pick x\_1, fantasise y\_1 (posterior mean or a sample), fold it in, pick x\_2, and so on. Each of the q steps costs K\_warm loops instead of a full re-encode, and the whole context is updated, so later picks account for earlier fantasies properly.
+2. **Monte Carlo batch acquisitions.** q-EI and q-KG need joint samples at the q points. The chain rule with fold-in supplies them from a marginal-output PFN (see the joint-predictions section).
+3. **Diverse Thompson batches, as a hypothesis.** FIBO draws q independent samples from p(x\* | D), which can cluster because nothing repels them. Interleaving with fantasies, sampling x\_k from p(x\* | D plus the k − 1 fantasised outcomes), would spread the batch at the cost of q fold-ins.
+
+For plain Thompson batches FIBO is already almost free, so fold-in matters most for EI- and KG-style batches and for batch diversity.
+
+## Implications and experiment plan
+
+The operator's value lies in hypothetical updates, not in shaving milliseconds off sequential BO. For plain sequential BO with a cached memory it buys almost nothing at deployment.
+
+### Implications
+
+1. **Joint predictions from a marginal model.** The chain rule with fold-in gives sample paths and joint densities, with the context updated and order-invariance at convergence. The causal buffer is the direct competitor.
+2. **Lookahead computed under the PFN's own posterior.** Any acquisition defined through hypothetical updates (KG, entropy search, q-EI, sequential batch construction, k-step trees) becomes computable without training a network per acquisition.
+3. **A measurable error budget.** Consistency with a cold solve, order-invariance and the fixed-point residual are all measurable, which makes the claims falsifiable.
+4. **Bayesian updating as an operator.** A fold-in is a learned, order-invariant update on representations. The loops needed to reconverge give a free surprise signal per observation.
+5. **Cheap rollouts for training.** Generating BO-like contexts on thousands of prior functions becomes one fold-in per step per function, batched.
+
+### Staged plan on a GP prior
+
+A GP prior gives exact posteriors, exact joints and exact rank-one updates, so every stage has ground truth.
+
+1. **E0, single memory (go/no-go).** Encoder–decoder PFN against a standard PFN at matched compute, on predictive NLL. A clear loss here ends the fixed-point route; fall back to per-layer caches.
+2. **E1, fixed-point encoder.** Residual ‖Φ(h, e)‖ at the end of each solve; loops needed cold versus warm against n and against how surprising the new point is; consistency KL and order-invariance against K\_warm; drift over 100 insertions.
+3. **E2, joints against the buffer.** Energy score or KL to the exact Gaussian joint, against wall-clock time, for fold-in, the causal buffer and full re-encoding. Include order-invariance of joint likelihoods.
+4. **E3, payoffs.** Batch BO (sequential simulation and q-EI) against PFNs4BO and FIBO; KG and entropy search via fold-in against PFNs4BO's amortised KG and α-PFN at matched wall-clock; a small multi-step lookahead study with depth 1–4.
+
+## Known failure modes of looped models and their fixes
+
+Nearly every failure this design could hit has already been reported, and each has a known, cheap fix. The most important one for fold-in: weight tying plus input injection do not by themselves make the fixed point independent of the starting state, so warm-start consistency has to be trained for, not assumed.
+
+| Failure mode | What goes wrong | Reported fixes | What it means here |
+| --- | --- | --- | --- |
+| Forgetting the input | Without the input at every step, predictions drift into noise as loops increase | Re-inject the input every loop ([Yang et al. 2023](https://doi.org/10.48550/arXiv.2311.12424); [Bansal et al. 2022](https://doi.org/10.48550/arXiv.2202.05826); [Fan et al. 2024](https://doi.org/10.48550/arXiv.2409.15647)) | Already in the design: raw e re-injected each loop |
+| Overthinking and step counting | The block learns what to do at step k; accuracy collapses beyond the trained count | Progressive loss: start from a random iteration and train a few incremental steps (Bansal et al. 2022); random loop counts ([Geiping et al. 2025](https://doi.org/10.48550/arXiv.2502.05171); [Balef & Eggensperger 2026](https://doi.org/10.48550/arXiv.2609.36108)); residual scale 1/L (Balef & Eggensperger 2026) | Sample K\_cold and K\_warm at random, so the block cannot count loops |
+| Path dependence | Different starting states reach different solutions; tying and injection are necessary but not sufficient | Mix zero and random initial states, random compute budgets, a penalty on disagreement between initialisations ([Anil et al. 2022](https://doi.org/10.48550/arXiv.2211.09961)) | This is the warm-start question itself. Train from random, zero and warm starts; report their alignment score; use disagreement as a per-query uncertainty flag |
+| Orbits instead of fixed points | States settle into cycles or bounded non-stationary motion; which regime you get depends on initialisation | Consistent limit cycles still generalised (Anil et al. 2022); orbits seen at scale (Geiping et al. 2025); phase set by initialisation ([Kim 2026](https://doi.org/10.48550/arXiv.2608.26556), not read in full) | A cycling memory breaks the fold-in target. Monitor the residual; spectral normalisation rules cycles out |
+| Representation collapse | Every pass raises token correlation until all states are identical | Sandwich normalisation, lower learning rate (4e-4 to 4e-5), random initial state (Geiping et al. 2025) | All context memories could collapse to one vector. Track their pairwise correlation from the first steps |
+| Ignored recurrence | The block learns to discard the incoming state, so more loops change nothing | Same fixes as collapse; detected because loss was identical at 1 and 32 loops (Geiping et al. 2025) | Compare NLL at K = 1 against large K early in training |
+| Unstable equilibria | Solves need more iterations as training proceeds; small architecture changes make training diverge | Jacobian norm penalty via a Hutchinson estimate; weight decay does not help; too strong a penalty costs accuracy ([Bai et al. 2021](https://doi.org/10.48550/arXiv.2106.14342)). Spectral norm on W\_Q and W\_K plus damping 0.8; without it GLUE fell from 88.4 to 37.8 ([Mathur et al. 2026](https://openreview.net/forum?id=IH0NcTKzaZ)) | Spectral norm on W\_Q, W\_K and damping in Φ; Jacobian penalty if solves slow down |
+| Solver overfitting | Over-parametrised implicit models learn to compensate for the training solver's error, so extra iterations at test time stop helping; implicit gradients do not prevent it ([Ramzi et al. 2023](https://doi.org/10.48550/arXiv.2305.15042)) | Vary the solver budget in training (their stated direction) | Training only with K\_warm-truncated solves could bake in the truncation error. Mix in converged solves and check that extra loops still help |
+| Halting collapse | ACT gates are unstable and sensitive to the ponder cost; learned gates can collapse to always exiting early or late | KL to a geometric prior ([Banino et al. 2021](https://doi.org/10.48550/arXiv.2107.05407)); entropy-regularised gates, then gate-only refinement ([Zhu et al. 2025](https://doi.org/10.48550/arXiv.2510.25741)); a gate trained on a frozen backbone (Balef & Eggensperger 2026); stop at maximum confidence (Fan et al. 2024) | Stop on the residual, which is natural for a fixed point. The geometric per-loop readout is the PonderNet loss without a learned gate |
+| Capacity lost to tying | Looped models reason as well as deeper ones but memorise worse | Keep the first and last layers untied and loop the middle; a regulariser that pulls untied layers together ([Saunshi et al. 2025](https://doi.org/10.48550/arXiv.2502.17416)) | Keep the embedding, a small untied prelude and the decoder untied; loop only the context-inference core |
+| Gains that vanish against fair baselines | Retrofitted loops paid off only at 0.8B parameters; at 4B and 9B they did not beat an identically trained untied twin ([Sukthanker & Cameron 2026](https://doi.org/10.48550/arXiv.2610.42030)) | Report an equal-parameter twin and an equal-FLOP baseline | E0 and E3 must include both |
+
+### Default recipe these imply
+
+1. Inject the raw context embeddings at every encoder loop.
+2. Use sandwich normalisation, spectral normalisation on W\_Q and W\_K, a damping factor, and a modest learning rate.
+3. Sample cold and warm loop counts at random, and start solves from zero, random and warm states.
+4. Add a small penalty on disagreement between initialisations; report the alignment score per experiment.
+5. Mix converged and truncated solves in training, and check that extra test-time loops still help.
+6. Train with truncated backpropagation (LoopICL used a window of 5) or implicit gradients, with a Jacobian penalty if solve counts climb.
+7. Stop on the residual, not a learned gate.
+8. Keep the embedding, prelude and decoder untied, and compare against an untied twin and an equal-FLOP baseline.
+
+None of these fixes has been tested on a PFN or a neural process; the closest evidence is LoopICL and Tab-Loop on tabular classification.
+
+## Open questions and risks
+
+The biggest risks are that one final memory costs accuracy, and that the causal buffer is already good enough for every use that matters.
+
+- **Single memory may lose accuracy.** If E0 fails, the fixed-point story needs per-layer caches, and the clean target disappears.
+- **The buffer may be enough.** For joint sampling and fantasies, the buffer is cheaper per step and published. Fold-in has to win on quality where updating the old context matters, such as hyperparameter-sensitive priors.
+- **Contraction against expressiveness.** Forcing ρ < 1 may cost accuracy. Equilibrium models are known to need stabilisation, for example Jacobian regularisation ([Bai et al. 2021](https://doi.org/10.48550/arXiv.2106.14342), not read in full).
+- **Implicit gradients can be unstable** when the fixed point is poorly conditioned. Truncated BPTT is the fallback.
+- **BO-like contexts may matter less than assumed.** PFNs4BO reports that problems another paper saw with uniformly sampled inputs (worse accuracy on non-uniform data, slow adaptation) vanished with more training epochs ([Müller et al. 2023](https://doi.org/10.48550/arXiv.2305.17535)). That weakens the training-rollout motivation; test it on clustered contexts before relying on it.
+- **Deployment value for plain sequential BO is near zero.** The paper should be framed around joints and lookahead, not speed.
+- **Novelty check pending.** One search for equilibrium or fixed-point neural processes and PFNs found only generic deep-equilibrium work. A wider search, including incremental updates for neural processes, is needed before committing.
+
+## Sources
+
+Read in full: [Hassan et al. 2025, causal autoregressive buffer](https://doi.org/10.48550/arXiv.2510.09477) (first \~30k characters, through the method); [Müller et al. 2023, PFNs4BO](https://doi.org/10.48550/arXiv.2305.17535); [Carvalho et al. 2025, FIBO](https://doi.org/10.48550/arXiv.2505.23913); [Balef & Eggensperger 2026, LoopICL](https://doi.org/10.48550/arXiv.2609.36108) (via a summary of its full text).
+
+Not read in full: [Bai et al. 2019](https://doi.org/10.48550/arXiv.1909.01377); [Bai et al. 2021](https://doi.org/10.48550/arXiv.2106.14342); [Yue & Kontar 2019](https://doi.org/10.48550/arXiv.1911.01004); [Jiang et al. 2020](https://doi.org/10.48550/arXiv.2006.15779).
+
+Known-issues survey, read through automatic summaries of the full text: [Yang et al. 2023](https://doi.org/10.48550/arXiv.2311.12424), [Bansal et al. 2022](https://doi.org/10.48550/arXiv.2202.05826), [Anil et al. 2022](https://doi.org/10.48550/arXiv.2211.09961), [Geiping et al. 2025](https://doi.org/10.48550/arXiv.2502.05171) (training-failure passages read directly), [Banino et al. 2021](https://doi.org/10.48550/arXiv.2107.05407), [Saunshi et al. 2025](https://doi.org/10.48550/arXiv.2502.17416), [Zhu et al. 2025](https://doi.org/10.48550/arXiv.2510.25741), [Fan et al. 2024](https://doi.org/10.48550/arXiv.2409.15647), [Bai et al. 2021](https://doi.org/10.48550/arXiv.2106.14342), [Ramzi et al. 2023](https://doi.org/10.48550/arXiv.2305.15042), [Mathur et al. 2026](https://openreview.net/forum?id=IH0NcTKzaZ), [Sukthanker & Cameron 2026](https://doi.org/10.48550/arXiv.2610.42030).
+
+Abstract only: [Kim 2026](https://doi.org/10.48550/arXiv.2608.26556); [Zhang et al. 2026](https://doi.org/10.48550/arXiv.2607.20594).

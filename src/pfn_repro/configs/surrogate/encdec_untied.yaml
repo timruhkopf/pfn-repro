@@ -1,0 +1,10 @@
+# Fold-in E0 (#9): encoder-decoder PFN, queries read only the final context memory; a separate, untied decoder stack
+# (equal FLOPs to surrogate=pfn, more parameters).
+_target_: pfn_repro.experimental.foldin.EncDecPFN
+d_model: 64
+n_heads: 4
+n_layers: 4
+d_ff: 128
+n_bins: 64
+tie_decoder: false
+read: final

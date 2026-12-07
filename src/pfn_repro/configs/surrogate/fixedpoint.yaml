@@ -1,0 +1,24 @@
+# @package _global_
+# Fold-in E1 (#9): fixed-point encoder (one weight-tied, damped, input-injected block) + untied cross-attention
+# decoder; trained by FoldinTrainer on insertion steps (experimental/foldin.py). Global package: it also
+# selects the trainer.
+surrogate:
+  _target_: pfn_repro.experimental.foldin.FixedPointPFN
+  d_model: 64
+  n_heads: 4
+  d_ff: 128
+  n_bins: 64
+  n_dec_layers: 4
+  alpha: 0.5
+  spectral_qk: true
+  k_eval: 32
+  init_std: 1.0
+task:
+  trainer_cls: pfn_repro.experimental.foldin.FoldinTrainer
+  trainer:
+    k_cold: [2, 16]
+    k_warm: [1, 8]
+    max_new: 4
+    bptt: 5
+    lam_kl: 1.0
+    p_random_init: 0.5

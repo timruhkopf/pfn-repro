@@ -1,4 +1,6 @@
-"""Pretraining a surrogate on a prior: `prior=bnn|mf`, `surrogate=pfn|tabpfn` (pfn-acqpolicy's train_pfn).
+"""Pretraining a surrogate on a prior: `prior=bnn|mf|rff_gp`, `surrogate=pfn|tabpfn|...` (pfn-acqpolicy's train_pfn).
+
+`task.trainer_cls` (default `PFNTrainer`) swaps the trainer, e.g. `FoldinTrainer` for `surrogate=fixedpoint`.
 
 A fresh prior batch every step, bar-distribution NLL, AdamW + warmup-cosine (`training/trainer.py`),
 held-out validation per input dimension and context size. The checkpoint is written into the run
@@ -41,7 +43,8 @@ def train_pfn(cfg: DictConfig, run: Run) -> float:
     run.log_summary(n_params=sum(p.numel() for p in model.parameters()))
 
     ckpt = Path(run.dir) / "checkpoint.pt"
-    trainer = PFNTrainer(
+    trainer_cls = hydra.utils.get_class(t.trainer_cls) if t.get("trainer_cls") else PFNTrainer
+    trainer = trainer_cls(
         prior=prior,
         model=model,
         seed=cfg.seed,

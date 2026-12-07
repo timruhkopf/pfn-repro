@@ -112,6 +112,10 @@ class PFNTrainer:
     def forward(self, batch: dict) -> torch.Tensor:
         return self.model(**batch)
 
+    def loss(self, logits: torch.Tensor, y_te: torch.Tensor) -> torch.Tensor:
+        """Hook (fold-in trainer, experimental/foldin.py): the training loss from `forward`'s logits."""
+        return self.bar_dist(logits.float(), y_te).mean()
+
     def _save(self, step: int, history: dict, optimizer, scheduler, generator) -> None:
         self.checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.checkpoint_path.with_suffix(".tmp")
@@ -178,7 +182,7 @@ class PFNTrainer:
             batch, y_te = self.sample_batch(step, n_train, generator)
             with torch.autocast(device_type=device_type, dtype=torch.bfloat16, enabled=use_amp):
                 logits = self.forward(batch)
-            loss = self.bar_dist(logits.float(), y_te).mean()
+            loss = self.loss(logits, y_te)
 
             optimizer.zero_grad(set_to_none=True)
             loss.backward()
@@ -191,7 +195,7 @@ class PFNTrainer:
                 with torch.no_grad():
                     mse = (self.bar_dist.mean(logits.float()) - y_te).square().mean().item()
                 metrics = {"nll/train": loss.item(), "mse/train": mse, "grad_norm": grad_norm,
-                           "lr": scheduler.get_last_lr()[0]}
+                           "lr": scheduler.get_last_lr()[0], **getattr(self, "log_extra", {})}
                 self.model.eval()
                 metrics.update(self.callback_handler.run(step, self, self.log_every))
                 self.model.train()

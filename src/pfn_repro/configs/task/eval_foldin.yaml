@@ -1,0 +1,21 @@
+# Fold-in E0/E1 evaluation of trained checkpoints (tasks/eval_foldin.py, #9).
+name: eval_foldin
+device: auto
+checkpoints: null        # name -> checkpoint path relative to the runs root
+dims: [1, 2, 3, 4]
+context_sizes: [1, 5, 10, 20, 50, 100]
+n_max: 100
+n_functions: 256
+n_test: 200
+data_seed: 666_000       # + d; disjoint from training validation (10_000 + d)
+n_boot: 2000
+gp_oracle_nugget: 1.0e-4  # reference: exact SE GP with the true hyperparameters (null: skip)
+decision_ns: [1, 5, 10, 20, 50, 100]
+pairs: []                # [model, ref] pairs for e0_paired (model keys; fixed-point as name@K<k>)
+e1:
+  k_max: 128             # "converged" solve
+  ks: [1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128]
+  n_olds: [4, 9, 19, 49, 99]
+  k_trace: 64
+  k_warms: [1, 2, 4, 8, 16]
+  ts: [5, 10, 20, 50, 100]

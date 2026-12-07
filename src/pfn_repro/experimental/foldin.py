@@ -1,0 +1,281 @@
+"""Fold-in operators for PFNs (issue #9; design notes in docs/design/foldin_operator.md).
+
+E0, a single memory: `EncDecPFN`. The context runs through a self-attention stack (the encoder); queries
+then read only its final output M_D, never the per-layer context states that a standard PFN's queries see.
+- `tie_decoder=True`: decoder layer l *is* encoder layer l (`PFNBlock` weights shared). With
+  `read="per_layer"` it is exactly the frozen `surrogates.pfn.PFN` (tested), so `read="final"` is an
+  equal-parameter, equal-FLOP twin that differs only in what the queries read.
+- `tie_decoder=False`: a separate decoder stack (equal FLOPs, more parameters).
+
+E1, a fixed-point encoder: `FixedPointPFN`. Context tokens get a per-token embedding e (linear + MLP prelude,
+so e_i depends only on z_i), then one weight-tied block f is iterated with damping alpha and input injection:
+
+    h <- (1 - alpha) h + alpha f(h, e),   f(h, e) = LN(u + FF(LN u)),  u = LN(h + e + Attn(LN(h + e)))
+
+(post- and pre-norm, "sandwich"; spectral norm on W_Q and W_K). The memory is LN(h*) at the fixed point
+h* = f(h*, e). A fold-in appends the new token (state 0) to the old solution and iterates again. The decoder
+is an untied stack of cross-attention blocks reading the memory.
+
+`FoldinTrainer` trains `FixedPointPFN` on insertion steps (design notes, Training): per batch a cold solve of
+the full context (random K_cold, zero or random init) and a warm fold-in of the last k_new points into a
+detached, cold-solved memory of the rest (random K_warm); loss = NLL(warm) + NLL(cold)
++ lam * KL(cold.detach() || warm). Truncated BPTT through the last `bptt` loops of each solve.
+"""
+
+import math
+
+import torch
+import torch.nn as nn
+from torch.nn.utils.parametrizations import spectral_norm
+
+from pfn_repro.objectives.bar_distribution import BarDistribution, uniform_bin_borders
+from pfn_repro.surrogates.pfn import MaskedMHA, PFNBlock, _pad_and_rescale_features
+from pfn_repro.training.trainer import PFNTrainer
+
+
+def _features(x: torch.Tensor, max_x_dim: int, n_features: torch.Tensor | None) -> torch.Tensor:
+    if n_features is None:
+        n_features = x.new_full((x.shape[0],), x.shape[-1])
+    return _pad_and_rescale_features(x, max_x_dim, n_features)
+
+
+def _self_half(block: nn.Module, h: torch.Tensor) -> torch.Tensor:
+    """The context half of a `PFNBlock` (identical arithmetic to `PFNBlock.forward`'s train path)."""
+    h = h + block.attn(block.ln1(h))
+    return h + block.ff(block.ln2(h))
+
+
+def _cross_half(block: nn.Module, q: torch.Tensor, mem: torch.Tensor) -> torch.Tensor:
+    """The query half of a `PFNBlock`, reading `mem` (the same layer's context states in a standard PFN)."""
+    q = q + block.attn(block.ln1(q), kv_input=block.ln1(mem))
+    return q + block.ff(block.ln2(q))
+
+
+class EncDecPFN(nn.Module):
+    def __init__(
+        self,
+        max_x_dim: int,
+        d_model: int = 128,
+        n_heads: int = 4,
+        n_layers: int = 4,
+        d_ff: int = 256,
+        n_bins: int = 64,
+        tie_decoder: bool = True,
+        read: str = "final",
+    ) -> None:
+        super().__init__()
+        if read not in ("final", "per_layer"):
+            raise ValueError(read)
+        if read == "per_layer" and not tie_decoder:
+            raise ValueError("read='per_layer' is the standard PFN and needs tie_decoder=True")
+        self.max_x_dim, self.tie_decoder, self.read = max_x_dim, tie_decoder, read
+        self.train_embed = nn.Linear(max_x_dim + 1, d_model)
+        self.test_x_embed = nn.Linear(max_x_dim, d_model)
+        self.test_placeholder = nn.Parameter(torch.zeros(d_model))
+        self.blocks = nn.ModuleList([PFNBlock(d_model, n_heads, d_ff) for _ in range(n_layers)])
+        self.dec_blocks = (
+            None if tie_decoder else nn.ModuleList([PFNBlock(d_model, n_heads, d_ff) for _ in range(n_layers)])
+        )
+        self.out_ln = nn.LayerNorm(d_model)
+        self.out_head = nn.Linear(d_model, n_bins)
+        self.bar_dist = BarDistribution(uniform_bin_borders(n_bins))
+
+    def encode(self, x_train, y_train, n_features=None) -> list[torch.Tensor]:
+        """-> the context states entering each layer, plus the final one (M_D = last element)."""
+        x = _features(x_train, self.max_x_dim, n_features)
+        h = self.train_embed(torch.cat([x, y_train.unsqueeze(-1)], dim=-1))
+        states = [h]
+        for block in self.blocks:
+            h = _self_half(block, h)
+            states.append(h)
+        return states
+
+    def decode(self, states: list[torch.Tensor] | torch.Tensor, x_test, n_features=None) -> torch.Tensor:
+        mem = states[-1] if isinstance(states, list) else states
+        q = self.test_x_embed(_features(x_test, self.max_x_dim, n_features)) + self.test_placeholder
+        dec = self.blocks if self.dec_blocks is None else self.dec_blocks
+        for i, block in enumerate(dec):
+            kv = states[i] if self.read == "per_layer" else mem
+            q = _cross_half(block, q, kv)
+        return self.out_head(self.out_ln(q))
+
+    def forward(self, x_train, y_train, x_test, n_features=None) -> torch.Tensor:
+        return self.decode(self.encode(x_train, y_train, n_features), x_test, n_features)
+
+
+class LoopBlock(nn.Module):
+    """f(h, e): one weight-tied context block with input injection and sandwich normalisation."""
+
+    def __init__(self, d_model: int, n_heads: int, d_ff: int, spectral_qk: bool = True) -> None:
+        super().__init__()
+        self.attn = MaskedMHA(d_model, n_heads)
+        if spectral_qk:
+            spectral_norm(self.attn.q_proj)
+            spectral_norm(self.attn.k_proj)
+        self.ln_a_in, self.ln_a_out = nn.LayerNorm(d_model), nn.LayerNorm(d_model)
+        self.ln_f_in, self.ln_f_out = nn.LayerNorm(d_model), nn.LayerNorm(d_model)
+        self.ff = nn.Sequential(nn.Linear(d_model, d_ff), nn.GELU(), nn.Linear(d_ff, d_model))
+
+    def forward(self, h: torch.Tensor, e: torch.Tensor) -> torch.Tensor:
+        u = h + e
+        u = self.ln_a_out(u + self.attn(self.ln_a_in(u)))
+        return self.ln_f_out(u + self.ff(self.ln_f_in(u)))
+
+
+class FixedPointPFN(nn.Module):
+    def __init__(
+        self,
+        max_x_dim: int,
+        d_model: int = 128,
+        n_heads: int = 4,
+        d_ff: int = 256,
+        n_bins: int = 64,
+        n_dec_layers: int = 4,
+        alpha: float = 0.5,
+        spectral_qk: bool = True,
+        k_eval: int = 32,
+        init_std: float = 1.0,
+    ) -> None:
+        super().__init__()
+        self.max_x_dim, self.alpha, self.k_eval, self.init_std = max_x_dim, alpha, k_eval, init_std
+        self.train_embed = nn.Linear(max_x_dim + 1, d_model)
+        self.prelude = nn.Sequential(
+            nn.LayerNorm(d_model), nn.Linear(d_model, d_ff), nn.GELU(), nn.Linear(d_ff, d_model)
+        )
+        self.phi = LoopBlock(d_model, n_heads, d_ff, spectral_qk)
+        self.mem_ln = nn.LayerNorm(d_model)
+        self.test_x_embed = nn.Linear(max_x_dim, d_model)
+        self.test_placeholder = nn.Parameter(torch.zeros(d_model))
+        self.dec_blocks = nn.ModuleList([PFNBlock(d_model, n_heads, d_ff) for _ in range(n_dec_layers)])
+        self.out_ln = nn.LayerNorm(d_model)
+        self.out_head = nn.Linear(d_model, n_bins)
+        self.bar_dist = BarDistribution(uniform_bin_borders(n_bins))
+
+    # --- encoder -------------------------------------------------------------------------------------
+    def inject(self, x_train, y_train, n_features=None) -> torch.Tensor:
+        """e: [B, N, D], per token (e_i depends only on (x_i, y_i))."""
+        x = _features(x_train, self.max_x_dim, n_features)
+        t = self.train_embed(torch.cat([x, y_train.unsqueeze(-1)], dim=-1))
+        return t + self.prelude(t)
+
+    def init_state(self, e: torch.Tensor, mode: str = "zero", generator: torch.Generator | None = None):
+        if mode == "zero":
+            return torch.zeros_like(e)
+        if mode == "random":
+            z = torch.randn(e.shape, generator=generator, device="cpu" if generator is not None else e.device)
+            return (z.to(e.device, e.dtype)) * self.init_std
+        raise ValueError(mode)
+
+    def step(self, h: torch.Tensor, e: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """One damped loop -> (new state, relative residual ||f(h) - h|| / ||f(h)|| per batch item)."""
+        fh = self.phi(h, e)
+        res = (fh - h).flatten(1).norm(dim=1) / fh.flatten(1).norm(dim=1).clamp_min(1e-8)
+        return (1 - self.alpha) * h + self.alpha * fh, res
+
+    def solve(self, e, h0, K: int, grad_last: int | None = None, trace: bool = False):
+        """K loops from h0. grad_last: backpropagate only through the last `grad_last` loops (truncated BPTT).
+        -> (h, residual of the last loop [B]) or, with trace, (h, residuals [K, B])."""
+        h, res, hist = h0, e.new_full((e.shape[0],), float("nan")), []
+        for k in range(K):
+            if grad_last is not None and k < K - grad_last:
+                with torch.no_grad():
+                    h, res = self.step(h, e)
+            else:
+                h, res = self.step(h, e)
+            if trace:
+                hist.append(res.detach())
+        return (h, torch.stack(hist)) if trace else (h, res)
+
+    def memory(self, h: torch.Tensor) -> torch.Tensor:
+        return self.mem_ln(h)
+
+    # --- decoder -------------------------------------------------------------------------------------
+    def decode(self, mem: torch.Tensor, x_test, n_features=None) -> torch.Tensor:
+        q = self.test_x_embed(_features(x_test, self.max_x_dim, n_features)) + self.test_placeholder
+        for block in self.dec_blocks:
+            q = _cross_half(block, q, mem)
+        return self.out_head(self.out_ln(q))
+
+    def forward(self, x_train, y_train, x_test, n_features=None, K: int | None = None) -> torch.Tensor:
+        """A cold solve from zero with K (default k_eval) loops, then the decoder."""
+        e = self.inject(x_train, y_train, n_features)
+        h, _ = self.solve(e, self.init_state(e), K or self.k_eval)
+        return self.decode(self.memory(h), x_test, n_features)
+
+
+def bar_kl(logits_p: torch.Tensor, logits_q: torch.Tensor) -> torch.Tensor:
+    """KL(p || q) between bar distributions with the same borders (bin widths cancel), per test point."""
+    lp, lq = logits_p.float().log_softmax(-1), logits_q.float().log_softmax(-1)
+    return (lp.exp() * (lp - lq)).sum(-1)
+
+
+class FoldinTrainer(PFNTrainer):
+    """PFNTrainer for `FixedPointPFN` on insertion steps (module docstring). Logged `nll/train` is the total loss."""
+
+    def __init__(
+        self,
+        *args,
+        k_cold: tuple[int, int] = (2, 16),
+        k_warm: tuple[int, int] = (1, 8),
+        max_new: int = 4,
+        bptt: int = 5,
+        lam_kl: float = 1.0,
+        p_random_init: float = 0.5,
+        **kwargs,
+    ) -> None:
+        super().__init__(*args, **kwargs)
+        self.k_cold, self.k_warm = tuple(k_cold), tuple(k_warm)
+        self.max_new, self.bptt, self.lam_kl, self.p_random_init = max_new, bptt, lam_kl, p_random_init
+        self._kgen = torch.Generator().manual_seed(self.seed + 7919)
+        self._aux: dict[str, torch.Tensor] = {}
+
+    def _randint(self, lo: int, hi: int) -> int:
+        return int(torch.randint(lo, hi + 1, (1,), generator=self._kgen).item())
+
+    def _init(self, m: FixedPointPFN, e: torch.Tensor) -> torch.Tensor:
+        mode = "random" if torch.rand(1, generator=self._kgen).item() < self.p_random_init else "zero"
+        return m.init_state(e, mode, generator=self._kgen)
+
+    def forward(self, batch: dict) -> torch.Tensor:
+        m: FixedPointPFN = self.model  # type: ignore[assignment]
+        x, y, xt, nf = batch["x_train"], batch["y_train"], batch["x_test"], batch["n_features"]
+        n = x.shape[1]
+        e = m.inject(x, y, nf)
+        k_c = self._randint(*self.k_cold)
+        h_c, res_c = m.solve(e, self._init(m, e), k_c, grad_last=self.bptt)
+        logits_cold = m.decode(m.memory(h_c), xt, nf)
+        aux = {"res_cold": res_c.float().mean().detach(), "K_cold": torch.tensor(float(k_c))}
+        if n >= 2:
+            k_new = self._randint(1, min(self.max_new, n - 1))
+            e_old = e[:, : n - k_new]
+            with torch.no_grad():
+                h_old, _ = m.solve(e_old, self._init(m, e_old), self._randint(*self.k_cold))
+            k_w = self._randint(*self.k_warm)
+            h0 = torch.cat([h_old, torch.zeros_like(e[:, n - k_new :])], dim=1)
+            h_w, res_w = m.solve(e, h0, k_w, grad_last=self.bptt)
+            logits = m.decode(m.memory(h_w), xt, nf)
+            kl = bar_kl(logits_cold.detach(), logits).mean()
+            aux.update(res_warm=res_w.float().mean().detach(), K_warm=torch.tensor(float(k_w)))
+        else:
+            logits, kl = logits_cold, logits_cold.new_zeros(())
+        self._aux = dict(aux, logits_cold=logits_cold, kl=kl)
+        return logits
+
+    def loss(self, logits: torch.Tensor, y_te: torch.Tensor) -> torch.Tensor:
+        nll_w = self.bar_dist(logits.float(), y_te).mean()
+        nll_c = self.bar_dist(self._aux["logits_cold"].float(), y_te).mean()
+        self._aux.update(nll_warm=nll_w.detach(), nll_cold=nll_c.detach())
+        return nll_w + nll_c + self.lam_kl * self._aux["kl"]
+
+    @property
+    def log_extra(self) -> dict[str, float]:
+        out = {}
+        for k in ("nll_warm", "nll_cold", "kl", "res_cold", "res_warm", "K_cold", "K_warm"):
+            if k in self._aux:
+                v = float(self._aux[k].detach().float().item())
+                if math.isfinite(v):
+                    out[f"foldin/{k}"] = v
+        return out
+
+
+__all__ = ["EncDecPFN", "FixedPointPFN", "FoldinTrainer", "bar_kl"]
