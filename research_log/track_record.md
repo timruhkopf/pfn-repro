@@ -73,3 +73,27 @@ laptop; `sha256sum` identical on both (d4141d53…). Provenance read from the ch
 git_commit 6567285) and MLflow (`just mlflow-sync`; run 315b763c…). Golden outputs computed once and
 pinned; `tests/unit/test_checkpoints.py` 8 passed. Snapshot `results/tabpfn_bnn/pilot_20261021-142330`.
 v0.2.0. Evaluation against pfn_large not run yet.
+
+### 2026-12-07 14:15 — Mandate (autonomous): fold-in operator pilot (issue #9)
+
+Mandate (Tim, 2026-12-07 ~14:15): from the design notes "Fold-in operators for PFNs" (now
+`docs/design/foldin_operator.md`), create a branch and run the experiments on ulysses; results by the morning of
+2026-12-08. Scope I chose: E0 (single memory, the design's go/no-go) and E1 (fixed-point encoder diagnostics), as
+pilot-stage runs on the RFF GP prior (#7). E2 (joints vs the causal buffer) and E3 (batch BO, KG, lookahead) need
+more machinery than fits one night and are out of scope. Allowed launches: scratch calibration on ulysses, the five
+`foldin` training pilots and the `eval_foldin` pilot, only on an idle GPU.
+
+### 2026-12-07 14:57 — Code, descriptions, driver launched (a624142, c495082)
+
+- Branch `exp/9-foldin-operator` off `exp/7-rff-gp-prior`; worktree `../pfn-repro-foldin`.
+- Code (a624142): `experimental/foldin.py` (EncDecPFN, FixedPointPFN, FoldinTrainer), `tasks/eval_foldin.py`, and
+  `loss`/`log_extra` hooks in the trainer plus `task.trainer_cls` in train_pfn. Verified: the unit test shows
+  `EncDecPFN(read="per_layer")` with the PFN's weights reproduces the frozen PFN exactly; lint and pyright are
+  clean; `just test` 101 passed, 4 skipped; CPU smoke runs of all four variants and of `eval_foldin` produce every
+  table.
+- Notebooks 06 (training) and 07 (evaluation: question, GO/NO-GO for E0 and E1) were written before any run.
+- ulysses was busy with the xstar lanes (`~/xstar_lanes.sh`, PID 2530368, their ETA 19:00-20:00; 3 parallel runs OOMed on
+  12-06), so nothing shares the GPU. Driver `scripts/foldin_overnight.sh` (c495082), started 14:56 as PID 2535479,
+  log `~/foldin_overnight.log`. Steps: wait for that PID and an empty GPU; calibrate; one n_steps for all five runs
+  to finish before the 05:45 deadline; five detached pilot sweeps in parallel; then the eval pilot. Verified:
+  the driver is alive and waiting (log line 14:56:49).
