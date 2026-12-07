@@ -306,6 +306,8 @@ def paired(e0: pd.DataFrame, model: str, ref: str, ns, n_boot: int, seed: int) -
     a = e0[(e0.model == model) & e0.n.isin(ns)].groupby(["d", "function"]).nll.mean()
     b = e0[(e0.model == ref) & e0.n.isin(ns)].groupby(["d", "function"]).nll.mean()
     diff = (a - b).dropna().to_numpy()
+    if len(diff) == 0:  # a model missing (e.g. a failed training run): keep the row, NaN
+        return dict(model=model, ref=ref, mean=np.nan, lo=np.nan, hi=np.nan, n_units=0)
     rng = np.random.default_rng(seed)
     boot = diff[rng.integers(0, len(diff), (n_boot, len(diff)))].mean(1)
     return dict(
