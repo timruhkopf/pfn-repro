@@ -97,3 +97,22 @@ more machinery than fits one night and are out of scope. Allowed launches: scrat
   log `~/foldin_overnight.log`. Steps: wait for that PID and an empty GPU; calibrate; one n_steps for all five runs
   to finish before the 05:45 deadline; five detached pilot sweeps in parallel; then the eval pilot. Verified:
   the driver is alive and waiting (log line 14:56:49).
+
+### 2026-12-07 19:55 — First launch failed on a config key; fixed and relaunched (dfbc10c)
+
+- 19:36: the GPU became idle and calibration ran. Then all five training sweeps (`runs/foldin/pilot_20261207-1936{09,11,14,16,19}`)
+  ended MISSING (rc=1): `task.trainer.deadline` was not declared in the struct config. The driver waits for
+  DONE/FAILED, so it would have hung. Nothing trained, and these sweeps are not used.
+- Fix (dfbc10c): `deadline: null` in `experiment/foldin.yaml`. The driver now runs the calibration with the same
+  deadline override as the launches, and treats an exited queue process as finished. The Direction D session was told
+  before the relaunch and holds the GPU until the new log ends with "eval DONE/FAILED; all done".
+- Killed driver PID 2535479 (exact PID). The old log is `~/foldin_overnight.log.1`. The new driver is PID 2542520.
+  Calibration (alone): pfn 0.023 s/step, fixedpoint 0.077 s/step. n_steps = 167000 for all five. Sweeps:
+  `pilot_20261207-194224` (pfn), `-194227` (pfn_s1), `-194229` (encdec_tied), `-194232` (encdec_untied),
+  `-194234` (fixedpoint).
+- Verified at 19:53: all five are training with finite NLL (pfn step 6000, nll -3.02; fixedpoint step 2500,
+  foldin/nll_cold -2.03, nll_warm -2.03, kl 0.001, res_cold 0.005, res_warm 0.04, from `tracking/metrics.jsonl`).
+  GPU at 100%, 10.8 GB.
+- ETA, from the concurrent rates (about 0.1 s/step for the 6-layer runs, 0.24 for fixedpoint): the 6-layer runs finish
+  around 00:30. Fixedpoint then runs alone and finishes around 02:45. Eval finishes around 03:00-03:30. The 05:45
+  deadline stop is a backstop.
