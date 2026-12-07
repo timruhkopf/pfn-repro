@@ -27,6 +27,7 @@ task:
     log_every: 500
     save_every: 10000
     mixed_precision: true
+    deadline: null           # ISO time; the trainer saves and stops once it passes (set by the overnight driver)
   validation:
     dims: [1, 2, 3, 4]
     context_sizes: [5, 20, 50]

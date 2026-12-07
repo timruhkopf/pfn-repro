@@ -34,7 +34,7 @@ rate() {  # $1 = log file, $2 = first step, $3 = last step: seconds per step fro
         $1=="step" && $2==b {sub(/^\(/,"",$NF); sub(/s\)$/,"",$NF); tb=$NF}
         END {if (ta=="" || tb=="") print "nan"; else print (tb-ta)/(b-a)}' "$1"
 }
-CAL="task.trainer.log_every=100 task.validation.every_n_steps=1000000 task.trainer.warmup_steps=10"
+CAL="task.trainer.log_every=100 task.validation.every_n_steps=1000000 task.trainer.warmup_steps=10 task.trainer.deadline=$DEADLINE"  # exercises the same overrides as the launches
 $PY -m pfn_repro.main experiment=foldin surrogate=pfn surrogate.n_layers=6 task.trainer.n_steps=1100 $CAL > "$RUNS/_scratch/foldin_cal_pfn.log" 2>&1
 CK_PFN=$(ls -td "$RUNS"/_scratch/foldin/*/ | head -1)
 $PY -m pfn_repro.main experiment=foldin surrogate=fixedpoint surrogate.n_dec_layers=6 task.trainer.n_steps=500 $CAL > "$RUNS/_scratch/foldin_cal_fp.log" 2>&1
@@ -76,6 +76,7 @@ launch encdec_tied surrogate=encdec_tied surrogate.n_layers=6 seed=0
 launch encdec_untied surrogate=encdec_untied surrogate.n_layers=6 seed=0
 launch fixedpoint surrogate=fixedpoint surrogate.n_dec_layers=6 seed=0
 
+[ "${#SWEEP[@]}" = 5 ] || { log "only ${#SWEEP[@]} sweeps planned"; exit 1; }
 for name in "${!SWEEP[@]}"; do
     [ -n "${SWEEP[$name]}" ] || { log "launch of $name failed"; exit 1; }
 done
@@ -84,22 +85,27 @@ while :; do
     left=0
     for name in "${!SWEEP[@]}"; do
         m=${SWEEP[$name]}/0
-        [ -e "$m/DONE" ] || [ -e "$m/FAILED" ] || left=$((left + 1))
+        # finished: DONE / FAILED marker, or the sweep's queue process has exited (e.g. a MISSING member)
+        if [ ! -e "$m/DONE" ] && [ ! -e "$m/FAILED" ] && kill -0 "$(cat "${SWEEP[$name]}/queue.pid" 2>/dev/null)" 2>/dev/null; then
+            left=$((left + 1))
+        fi
     done
     [ "$left" = 0 ] && break
     sleep 120
 done
+sleep 60  # let a queue that just exited write its marker
 CKS=""
 for name in pfn pfn_s1 encdec_tied encdec_untied fixedpoint; do
     m=${SWEEP[$name]}/0
-    log "$name: $( [ -e "$m/DONE" ] && echo DONE || echo FAILED ), $(grep -c '' "$m/stdout.log" 2>/dev/null) log lines"
-    if [ -e "$m/checkpoint.pt" ]; then
+    log "$name: $( [ -e "$m/DONE" ] && echo DONE || echo NOT-DONE ), $(grep -c '' "$m/stdout.log" 2>/dev/null) log lines"
+    if [ -e "$m/DONE" ] && [ -e "$m/checkpoint.pt" ]; then
         CKS="$CKS${CKS:+, }$name: $(rel "$m")/checkpoint.pt"
     fi
 done
+[ -n "$CKS" ] || { log "no DONE training member; eval FAILED; all done"; exit 1; }
 log "eval_foldin on {$CKS}"
 out=$($CLI sweep detached pilot experiment=eval_foldin "task.checkpoints={$CKS}" 2>&1)
 EVAL=$(echo "$out" | sed -n 's/^planned \(.*\) ([0-9]* members)$/\1/p')
 log "eval -> $EVAL: $(echo "$out" | grep 'launched pid')"
-while [ ! -e "$EVAL/0/DONE" ] && [ ! -e "$EVAL/0/FAILED" ]; do sleep 60; done
+while [ ! -e "$EVAL/0/DONE" ] && [ ! -e "$EVAL/0/FAILED" ] && kill -0 "$(cat "$EVAL/queue.pid" 2>/dev/null)" 2>/dev/null; do sleep 60; done
 log "eval $( [ -e "$EVAL/0/DONE" ] && echo DONE || echo FAILED ); all done"
