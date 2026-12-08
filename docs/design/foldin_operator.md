@@ -272,3 +272,59 @@ Not read in full: [Bai et al. 2019](https://doi.org/10.48550/arXiv.1909.01377); 
 Known-issues survey, read through automatic summaries of the full text: [Yang et al. 2023](https://doi.org/10.48550/arXiv.2311.12424), [Bansal et al. 2022](https://doi.org/10.48550/arXiv.2202.05826), [Anil et al. 2022](https://doi.org/10.48550/arXiv.2211.09961), [Geiping et al. 2025](https://doi.org/10.48550/arXiv.2502.05171) (training-failure passages read directly), [Banino et al. 2021](https://doi.org/10.48550/arXiv.2107.05407), [Saunshi et al. 2025](https://doi.org/10.48550/arXiv.2502.17416), [Zhu et al. 2025](https://doi.org/10.48550/arXiv.2510.25741), [Fan et al. 2024](https://doi.org/10.48550/arXiv.2409.15647), [Bai et al. 2021](https://doi.org/10.48550/arXiv.2106.14342), [Ramzi et al. 2023](https://doi.org/10.48550/arXiv.2305.15042), [Mathur et al. 2026](https://openreview.net/forum?id=IH0NcTKzaZ), [Sukthanker & Cameron 2026](https://doi.org/10.48550/arXiv.2610.42030).
 
 Abstract only: [Kim 2026](https://doi.org/10.48550/arXiv.2608.26556); [Zhang et al. 2026](https://doi.org/10.48550/arXiv.2607.20594).
+
+## Follow-up plan after the pilot (2026-12-08)
+
+Pilot results are in log `2026-12-07_eval-foldin` §1. E0 was inconclusive: seed noise is about the margin, and an
+untied single-memory decoder matches the PFN. The E1 operator mechanics passed. The looped encoder's accuracy
+failed: +0.185 nats vs the untied 6-layer encoder. Two design rules from the discussion: compare and train on
+outputs (NLL, KL between predictive distributions), not on hidden states; and log the fixed-point residual
+against loops in every run, as a health statistic and to find the elbow.
+
+**Phase 1 (running; notebook 08, log `2026-12-08_eval-loopenc`): the loop encoder alone.** All arms are trained on
+cold solves only, with no fold-in terms:
+
+| arm | blocks per loop | training loops |
+|---|---|---|
+| loop1 | 1 | 16–48, converged |
+| loop1_short | 1 | 2–16, the pilot's transients |
+| loop2 | 2 | 16–48 |
+| loop3 | 3 | 16–48 |
+
+They are compared with the pilot's pfn, encdec_untied and fixedpoint, in NLL and KL(pfn ‖ ·). This separates
+three causes of the gap: the training regime, the fold-in objective and capacity. It also tests **zero-shot
+fold-in**. If the fixed point is unique, appending z to a converged memory and looping must reach the cold solution
+of D ∪ {z}, so plain append may need no fold-in training at all; fold-in training then only buys speed (fewer
+loops).
+
+**Phase 2 (after Phase 1, on the chosen depth): how z enters the memory.** Three arms are fine-tuned from the same
+Phase-1 checkpoint for equal steps, with the cold/warm objective (NLL(warm) + NLL(cold) + KL(cold ‖ warm) on
+outputs):
+
+1. **Append (plain).** z's token is e_z = MLP-embedding(x_z, y_z), with state 0, appended to M_D. Then full
+   self-attention loops over all n + 1 tokens. This is the pilot's mechanism.
+2. **Append + novelty marker.** As in 1, but the new token's *initial state* is a learned vector m instead of 0.
+   - Why: in the pilot, decoding right after appending a zero-state token was far off (KL 0.46–2.6 to the converged
+     prediction). A learned start state can begin nearer the answer.
+   - Because the marker is in the start state and not in the injection e, the fixed point is unchanged. Consistency
+     with the cold solve and order invariance hold by construction.
+   - Variant: a marker added to e_z for the first k loops and then removed. That is more expressive, and it also
+     returns to the same fixed point.
+3. **Two-way cross-attention.** No full self-attention during the fold-in. z gathers from the context
+   (z ← CrossAttn(z, M_D)), then the context is updated from z (M_D ← CrossAttn(M_D, z)), looped.
+   - This is the only O(n) update per loop; 1 and 2 cost O(n²) per loop. But it is the fixed point of a different
+     map, so consistency with the cold solve is no longer automatic and must be learned.
+   - The chaining experiment (drift and order KL after 100 insertions) is the test.
+
+All arms are compared on the same diagnostics:
+- warm vs cold KL after k loops;
+- loops to residual 1e-2 / 1e-3 / 1e-4;
+- chaining drift and order KL at K_warm = 1…16;
+- NLL along the chain;
+- cost per fold-in in block-applications × tokens touched.
+
+**Surprise and adaptive stopping** are reported per arm:
+- loops needed against the surprise s(z) = −log p(y_z | D) and against the realised belief shift KL(p*_new ‖ p*_old);
+- the stopping rule "loop until the residual < tol" against a fixed K_warm, at equal mean loops;
+- Σ_t s(z_t) along chains, as the model's prequential evidence. It should be compared with the GP oracle's log
+  marginal likelihood on the same data.
