@@ -177,3 +177,35 @@ more machinery than fits one night and are out of scope. Allowed launches: scrat
   loop1_short 0.18, loop2 0.07, loop3 0.05 (step ≤ 2500, `tracking/metrics.jsonl`).
 - ETA, from the concurrent rates (0.09–0.25 s/step): training finishes ~18:00–19:00 and the eval ~19:00–20:00.
   The deadline stop is 2026-12-09T06:30.
+
+## 2026-12-08 11:20 — Focus A + B (coherence, certificate) implemented and chained
+
+Commits: 04d77d4, the design notes ("Assessment after the pilot": A–D, merging, forgetting, where filters pay off,
+focus A + B, the paper check) and fc1dd1a, the code and the pre-registrations.
+
+New:
+- `MartingaleTrainer` / `MartingaleMixin`: an output-space loss, the unbiased split-half Cramer distance between the
+  predictive and the mean of its one-step updates. It applies to PFN re-runs and to fold-ins.
+- `tasks/eval_coherence.py`: four tests (gap, drift, x* by predictive resampling, certificate). The null for all of
+  them is the exact GP with each draw's true hyperparameters.
+- Experiment `foldin_mart`.
+- Notebooks 09 and 10: descriptions and GO/NO-GO written before any run.
+
+Verified locally:
+- 108 tests passed, 4 skipped; ruff and pyright are clean.
+- CPU smoke runs of eval_coherence (`runs/_scratch/eval_coherence/20261208-111213` and later) and of a 20-step
+  foldin_mart fine-tune from the pilot pfn.
+- CPU probe of the pilot models (scratch only, not reportable): the Cramer gap is ~1e-4 at n = 5 and ~1e-5 at n ≥ 20
+  for pfn, pfn_s1 and fixedpoint alike.
+
+Launched: `scripts/coherence_driver.sh`, PID 2563951 on ulysses, log `~/coherence_driver.log`. It waits for the
+loop-encoder driver's "all done", then runs:
+1. an eval_coherence pilot on the references plus the DONE Phase-1 arms;
+2. foldin_mart for lam_mart ∈ {0, 1e3, 1e4} from the pilot pfn;
+3. an eval_coherence pilot on the fine-tunes.
+
+The Direction D session agreed to this chain.
+
+Code on ulysses was synced to fc1dd1a while Phase 1 was training (its members run from frozen worktrees). The Phase-1
+eval sweep will therefore record fc1dd1a. ETA: "all done" ~23:00–24:00. The loop-encoder fine-tunes wait for
+notebook 08's choice of arm.
