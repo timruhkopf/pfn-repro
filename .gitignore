@@ -26,3 +26,6 @@ __pycache__/
 dist/
 build/
 .idea/
+
+# 6.4 MB, over the 2 MB hook limit: kept in runs/ and here locally, regenerable from sweep eval_foldin/pilot_20261208-022338 (log 2026-12-07_eval-foldin §1)
+results/eval_foldin/pilot_20261208-022338/tables/e1_warm.parquet

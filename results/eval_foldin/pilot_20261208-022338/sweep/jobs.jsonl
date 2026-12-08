@@ -1,0 +1,1 @@
+{"member": 0, "overrides": ["experiment=eval_foldin", "task.checkpoints={pfn: foldin/pilot_20261207-194224/0/checkpoint.pt, pfn_s1: foldin/pilot_20261207-194227/0/checkpoint.pt, encdec_tied: foldin/pilot_20261207-194229/0/checkpoint.pt, encdec_untied: foldin/pilot_20261207-194232/0/checkpoint.pt, fixedpoint: foldin/pilot_20261207-194234/0/checkpoint.pt}"]}

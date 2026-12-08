@@ -116,3 +116,24 @@ more machinery than fits one night and are out of scope. Allowed launches: scrat
 - ETA, from the concurrent rates (about 0.1 s/step for the 6-layer runs, 0.24 for fixedpoint): the 6-layer runs finish
   around 00:30. Fixedpoint then runs alone and finishes around 02:45. Eval finishes around 03:00-03:30. The 05:45
   deadline stop is a backstop.
+
+### 2026-12-08 02:40 — Results, E0 and E1 inconclusive (deliverables and open questions)
+
+- Driver: the five training sweeps finished DONE at 02:23 (all at step 166 999). The eval sweep
+  `eval_foldin/pilot_20261208-022338` finished DONE at 02:26 (1/1; 0 failed / started / missing). The GPU was free
+  at 02:26 and the Direction D session's handoff condition was met.
+- Snapshots: `results/eval_foldin/pilot_20261208-022338` and `results/foldin/pilot_20261207-1942{24,27,29}`,
+  `-19423{2,4}`. Notebooks 06 and 07 were executed against them. Log entries §1 are written. The snapshot table
+  `e1_warm.parquet` (6.4 MB) is not committed because it is over the 2 MB hook limit (see the eval entry §1).
+- Results (snapshot `results/eval_foldin/pilot_20261208-022338`):
+  - **E0 INCONCLUSIVE.** Δ(encdec_tied − pfn) = +0.051 [+0.042, +0.061] vs δ = 0.05, and the seed null
+    Δ(pfn_s1 − pfn) = +0.049 [+0.042, +0.057].
+  - **E1 INCONCLUSIVE.** (a) median residual 7.9e-7, (b) warm < cold at every n_old, and (c) drift 3.4e-4 /
+    order 5.6e-4 all pass. (d) fixedpoint@K32 − encdec_untied = +0.185 [+0.176, +0.194] fails.
+- Not done: `just decide runs/eval_foldin/pilot_20261208-022338 INCONCLUSIVE "<reason>"` was blocked by the
+  session's permission check, so it is left to the user. The proposed reason is in the morning report.
+- Open questions:
+  - Are 3 seeds per arm enough to resolve E0?
+  - Is the E1(d) gap due to training on transients (the training residual rose to 0.17), or due to the capacity of
+    one shared block?
+  - E2 and E3 were not started (out of scope for the night).

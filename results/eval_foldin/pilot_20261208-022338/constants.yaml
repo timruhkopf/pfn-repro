@@ -1,0 +1,30 @@
+prior.lengthscale_range: '[0.01, 5.0]'
+prior.n_rff: 1024
+prior.name: rff_gp
+prior.outputscale_range: '[1.0, 2.0]'
+prior.y_scale: cdf
+seed: 0
+task.checkpoints.encdec_tied: foldin/pilot_20261207-194229/0/checkpoint.pt
+task.checkpoints.encdec_untied: foldin/pilot_20261207-194232/0/checkpoint.pt
+task.checkpoints.fixedpoint: foldin/pilot_20261207-194234/0/checkpoint.pt
+task.checkpoints.pfn: foldin/pilot_20261207-194224/0/checkpoint.pt
+task.checkpoints.pfn_s1: foldin/pilot_20261207-194227/0/checkpoint.pt
+task.context_sizes: '[1, 5, 10, 20, 50, 100]'
+task.data_seed: 666000
+task.decision_ns: '[1, 5, 10, 20, 50, 100]'
+task.device: auto
+task.dims: '[1, 2, 3, 4]'
+task.e1.k_max: 128
+task.e1.k_trace: 64
+task.e1.k_warms: '[1, 2, 4, 8, 16]'
+task.e1.ks: '[1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128]'
+task.e1.n_olds: '[4, 9, 19, 49, 99]'
+task.e1.ts: '[5, 10, 20, 50, 100]'
+task.gp_oracle_nugget: 0.0001
+task.n_boot: 2000
+task.n_functions: 256
+task.n_max: 100
+task.n_test: 200
+task.name: eval_foldin
+task.pairs: '[["encdec_tied", "pfn"], ["pfn_s1", "pfn"], ["encdec_untied", "pfn"],
+  ["fixedpoint@K6", "pfn"], ["fixedpoint@K32", "pfn"], ["fixedpoint@K32", "encdec_untied"]]'

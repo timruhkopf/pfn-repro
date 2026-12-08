@@ -1,0 +1,1 @@
+{"member": 0, "overrides": ["experiment=foldin", "task.trainer.n_steps=167000", "task.trainer.deadline=2026-12-08T05:45", "surrogate=fixedpoint", "surrogate.n_dec_layers=6", "seed=0"]}

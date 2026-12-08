@@ -1,0 +1,21 @@
+{
+ "id": "pilot_20261208-022338",
+ "experiment": "eval_foldin",
+ "stage": "pilot",
+ "kind": "grid",
+ "command": "just sweep detached pilot experiment=eval_foldin 'task.checkpoints={pfn: foldin/pilot_20261207-194224/0/checkpoint.pt, pfn_s1: foldin/pilot_20261207-194227/0/checkpoint.pt, encdec_tied: foldin/pilot_20261207-194229/0/checkpoint.pt, encdec_untied: foldin/pilot_20261207-194232/0/checkpoint.pt, fixedpoint: foldin/pilot_20261207-194234/0/checkpoint.pt}'",
+ "overrides": [
+  "experiment=eval_foldin",
+  "task.checkpoints={pfn: foldin/pilot_20261207-194224/0/checkpoint.pt, pfn_s1: foldin/pilot_20261207-194227/0/checkpoint.pt, encdec_tied: foldin/pilot_20261207-194229/0/checkpoint.pt, encdec_untied: foldin/pilot_20261207-194232/0/checkpoint.pt, fixedpoint: foldin/pilot_20261207-194234/0/checkpoint.pt}"
+ ],
+ "backend": "detached",
+ "commit": "dfbc10c4bc935e9c31b11d3c34e5f75a2309143a",
+ "branch": "HEAD",
+ "tag": "sweep/eval_foldin/pilot_20261208-022338",
+ "allow_dirty": false,
+ "dirty_paths": [],
+ "editable_dependencies": {},
+ "host": "ulysses",
+ "created": "2026-12-08T02:23:38",
+ "n_members": 1
+}

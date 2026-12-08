@@ -1,0 +1,36 @@
+# @package _global_
+# Fold-in operators (#9, docs/design/foldin_operator.md): train the E0/E1 surrogates on the RFF GP prior.
+# Variants are a sweep axis (one detached sweep per variant, run in parallel on one GPU):
+#   surrogate=pfn            surrogate.n_layers=6       standard PFN (queries read per-layer context states)
+#   surrogate=encdec_tied    surrogate.n_layers=6       queries read only the final memory; same weights as pfn
+#   surrogate=encdec_untied  surrogate.n_layers=6       ... with a separate decoder stack
+#   surrogate=fixedpoint     surrogate.n_dec_layers=6   looped encoder + FoldinTrainer
+# Common sizes here; depth on the command line (the key differs between the variants).
+defaults:
+  - /prior: rff_gp
+  - /surrogate: pfn
+  - override /task: train_pfn
+surrogate: {d_model: 128, n_heads: 4, d_ff: 512, n_bins: 1000}
+task:
+  device: cuda
+  x_dim: 4
+  variable_dim_min: 1
+  batch_size: 64
+  trainer:
+    n_steps: 100000
+    min_train: 1
+    max_train: 100
+    n_test: 256
+    lr: 3.0e-4
+    warmup_steps: 2000
+    grad_clip: 1.0
+    log_every: 500
+    save_every: 10000
+    mixed_precision: true
+    deadline: null           # ISO time; the trainer saves and stops once it passes (set by the overnight driver)
+  validation:
+    dims: [1, 2, 3, 4]
+    context_sizes: [5, 20, 50]
+    n_functions: 64
+    n_points: 200
+    every_n_steps: 5000

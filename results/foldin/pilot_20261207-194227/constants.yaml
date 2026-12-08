@@ -1,0 +1,33 @@
+prior.lengthscale_range: '[0.01, 5.0]'
+prior.n_rff: 1024
+prior.name: rff_gp
+prior.outputscale_range: '[1.0, 2.0]'
+prior.y_scale: cdf
+seed: 1
+surrogate._target_: pfn_repro.surrogates.pfn.PFN
+surrogate.d_ff: 512
+surrogate.d_model: 128
+surrogate.n_bins: 1000
+surrogate.n_heads: 4
+surrogate.n_layers: 6
+task.batch_size: 64
+task.device: cuda
+task.name: train_pfn
+task.trainer.deadline: 2026-12-08T05:45
+task.trainer.grad_clip: 1.0
+task.trainer.log_every: 500
+task.trainer.lr: 0.0003
+task.trainer.max_train: 100
+task.trainer.min_train: 1
+task.trainer.mixed_precision: true
+task.trainer.n_steps: 167000
+task.trainer.n_test: 256
+task.trainer.save_every: 10000
+task.trainer.warmup_steps: 2000
+task.validation.context_sizes: '[5, 20, 50]'
+task.validation.dims: '[1, 2, 3, 4]'
+task.validation.every_n_steps: 5000
+task.validation.n_functions: 64
+task.validation.n_points: 200
+task.variable_dim_min: 1
+task.x_dim: 4

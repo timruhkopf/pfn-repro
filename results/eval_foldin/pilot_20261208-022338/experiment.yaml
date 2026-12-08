@@ -1,0 +1,16 @@
+# @package _global_
+# Fold-in operators E0 (single memory) and E1 (fixed-point encoder): evaluation of the `foldin` checkpoints
+# (tasks/eval_foldin.py, #9). The checkpoint paths (relative to the runs root) are set at launch:
+#   task.checkpoints='{pfn: foldin/<sweep>/0/checkpoint.pt, pfn_s1: ..., encdec_tied: ..., encdec_untied: ..., fixedpoint: ...}'
+# fixedpoint@K<k> is the fixed-point model decoded after k cold loops from zero.
+defaults:
+  - /prior: rff_gp
+  - override /task: eval_foldin
+task:
+  pairs:
+    - [encdec_tied, pfn]        # E0 decision: single memory, equal parameters and FLOPs
+    - [pfn_s1, pfn]             # null control: training-seed noise of the standard PFN
+    - [encdec_untied, pfn]      # single memory, untied decoder (equal FLOPs)
+    - [fixedpoint@K6, pfn]      # fixed point at the standard model's depth
+    - [fixedpoint@K32, pfn]     # fixed point at its k_eval
+    - [fixedpoint@K32, encdec_untied]   # looped vs untied encoder, same decoder
