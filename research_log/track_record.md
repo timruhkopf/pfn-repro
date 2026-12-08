@@ -209,3 +209,18 @@ The Direction D session agreed to this chain.
 Code on ulysses was synced to fc1dd1a while Phase 1 was training (its members run from frozen worktrees). The Phase-1
 eval sweep will therefore record fc1dd1a. ETA: "all done" ~23:00–24:00. The loop-encoder fine-tunes wait for
 notebook 08's choice of arm.
+
+## 2026-12-08 18:45 — Phase 1 evaluated (GO, loop2); coherence chain relaunched after a config fix
+
+- **Phase 1.** Eval sweep `eval_loopenc/pilot_20261208-180401`, snapshot committed, notebook 08 executed. The
+  verdict is GO with loop2: Δ vs encdec_untied −0.129 [−0.139, −0.119], residual(K=128, n=50) 7.6e-4.
+  - loop1 matches encdec_untied (+0.009) but its residual of 1.9e-3 misses convergence.
+  - The pilot gap was the transient training regime (+0.195).
+  - The arms trained to convergence contract slowly: drift KL at K_warm = 8 is 0.13 for loop2.
+  - Log entries: eval-loopenc §1 and foldin §2. `decide` is left to the user.
+- **Coherence driver.** The first launch (PID 2563951) failed its sanity check at 18:18. Hydra cannot add keys to a
+  populated struct dict, so `task.checkpoints={..., loop1: ...}` was rejected.
+  - Fix in 4e80a57: checkpoints and seed_partner default to null and are set at launch.
+  - Relaunched at 18:31 (PID 2573418, `~/coherence_driver2.log`). Sanity ok. Running: EVAL1
+    `eval_coherence/pilot_20261208-183215` and the foldin_mart sweeps `-183218` (λ=0), `-183220` (λ=1e3) and
+    `-183223` (λ=1e4).

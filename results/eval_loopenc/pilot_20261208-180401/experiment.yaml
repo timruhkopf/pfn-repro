@@ -1,0 +1,28 @@
+# @package _global_
+# Loop encoder alone (#9, E1(d) follow-up; notebook 08): training regime, loop depth, zero-shot fold-in.
+# Runs tasks/eval_foldin.py on the pilot checkpoints of 2026-12-07 (references) and the `loopenc` training sweeps.
+# The new checkpoint paths (relative to the runs root) are set at launch:
+#   task.checkpoints='{pfn: ..., pfn_s1: ..., encdec_untied: ..., fixedpoint: ..., loop1: ..., loop1_short: ...,
+#                      loop2: ..., loop3: ...}'
+# <name>@K<k> is a fixed-point model decoded after k cold loops from zero.
+defaults:
+  - /prior: rff_gp
+  - override /task: eval_foldin
+task:
+  kl_ref: pfn                   # every model's predictions vs the PFN's: KL(pfn || model) on the test points
+  per_model_tables: true
+  pairs:
+    - [loop1@K32, encdec_untied]        # decision: loop encoder (1 block) vs 6-layer untied encoder, same decoder
+    - [loop2@K32, encdec_untied]        # decision: 2 blocks per loop
+    - [loop3@K32, encdec_untied]        # decision: 3 blocks per loop
+    - [pfn_s1, pfn]                     # null control: training-seed noise
+    - [encdec_untied, pfn]              # (pilot) single memory, untied decoder
+    - [loop1@K32, pfn]
+    - [loop1_short@K32, loop1@K32]      # training regime: transients (K_cold 2-16) vs converged (16-48)
+    - [fixedpoint@K32, loop1_short@K32] # cost of the fold-in terms in training (same transient regime)
+    - [loop2@K32, loop1@K32]            # capacity
+    - [loop3@K32, loop1@K32]
+    - [loop1@K128, loop1@K32]           # beyond the operating point
+  e1:
+    e0_ks: [6, 16, 32, 64, 128]
+    warm_ks: [1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64]

@@ -1,0 +1,39 @@
+prior.lengthscale_range: '[0.01, 5.0]'
+prior.n_rff: 1024
+prior.name: rff_gp
+prior.outputscale_range: '[1.0, 2.0]'
+prior.y_scale: cdf
+seed: 0
+task.checkpoints.encdec_untied: foldin/pilot_20261207-194232/0/checkpoint.pt
+task.checkpoints.fixedpoint: foldin/pilot_20261207-194234/0/checkpoint.pt
+task.checkpoints.loop1: foldin/pilot_20261208-095449/0/checkpoint.pt
+task.checkpoints.loop1_short: foldin/pilot_20261208-095452/0/checkpoint.pt
+task.checkpoints.loop2: foldin/pilot_20261208-095454/0/checkpoint.pt
+task.checkpoints.loop3: foldin/pilot_20261208-095457/0/checkpoint.pt
+task.checkpoints.pfn: foldin/pilot_20261207-194224/0/checkpoint.pt
+task.checkpoints.pfn_s1: foldin/pilot_20261207-194227/0/checkpoint.pt
+task.context_sizes: '[1, 5, 10, 20, 50, 100]'
+task.data_seed: 666000
+task.decision_ns: '[1, 5, 10, 20, 50, 100]'
+task.device: auto
+task.dims: '[1, 2, 3, 4]'
+task.e1.e0_ks: '[6, 16, 32, 64, 128]'
+task.e1.k_max: 128
+task.e1.k_trace: 64
+task.e1.k_warms: '[1, 2, 4, 8, 16]'
+task.e1.ks: '[1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128]'
+task.e1.n_olds: '[4, 9, 19, 49, 99]'
+task.e1.ts: '[5, 10, 20, 50, 100]'
+task.e1.warm_ks: '[1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64]'
+task.gp_oracle_nugget: 0.0001
+task.kl_ref: pfn
+task.n_boot: 2000
+task.n_functions: 256
+task.n_max: 100
+task.n_test: 200
+task.name: eval_foldin
+task.pairs: '[["loop1@K32", "encdec_untied"], ["loop2@K32", "encdec_untied"], ["loop3@K32",
+  "encdec_untied"], ["pfn_s1", "pfn"], ["encdec_untied", "pfn"], ["loop1@K32", "pfn"],
+  ["loop1_short@K32", "loop1@K32"], ["fixedpoint@K32", "loop1_short@K32"], ["loop2@K32",
+  "loop1@K32"], ["loop3@K32", "loop1@K32"], ["loop1@K128", "loop1@K32"]]'
+task.per_model_tables: true

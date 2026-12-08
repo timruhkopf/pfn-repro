@@ -29,3 +29,10 @@ build/
 
 # 6.4 MB, over the 2 MB hook limit: kept in runs/ and here locally, regenerable from sweep eval_foldin/pilot_20261208-022338 (log 2026-12-07_eval-foldin §1)
 results/eval_foldin/pilot_20261208-022338/tables/e1_warm.parquet
+# 3-3.5 MB each, over the 2 MB hook limit: kept in runs/ on ulysses and here locally (log 2026-12-08_eval-loopenc §1)
+results/eval_loopenc/pilot_20261208-180401/tables/e0.parquet
+results/eval_loopenc/pilot_20261208-180401/tables/e1_cold__fixedpoint.parquet
+results/eval_loopenc/pilot_20261208-180401/tables/e1_cold__loop1.parquet
+results/eval_loopenc/pilot_20261208-180401/tables/e1_cold__loop1_short.parquet
+results/eval_loopenc/pilot_20261208-180401/tables/e1_cold__loop2.parquet
+results/eval_loopenc/pilot_20261208-180401/tables/e1_cold__loop3.parquet

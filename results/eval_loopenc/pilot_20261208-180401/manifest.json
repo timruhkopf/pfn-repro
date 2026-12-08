@@ -1,0 +1,28 @@
+{
+ "id": "pilot_20261208-180401",
+ "experiment": "eval_loopenc",
+ "stage": "pilot",
+ "kind": "grid",
+ "command": "just sweep detached pilot experiment=eval_loopenc 'task.checkpoints={pfn: foldin/pilot_20261207-194224/0/checkpoint.pt, pfn_s1: foldin/pilot_20261207-194227/0/checkpoint.pt, encdec_untied: foldin/pilot_20261207-194232/0/checkpoint.pt, fixedpoint: foldin/pilot_20261207-194234/0/checkpoint.pt, loop1: foldin/pilot_20261208-095449/0/checkpoint.pt, loop1_short: foldin/pilot_20261208-095452/0/checkpoint.pt, loop2: foldin/pilot_20261208-095454/0/checkpoint.pt, loop3: foldin/pilot_20261208-095457/0/checkpoint.pt}'",
+ "overrides": [
+  "experiment=eval_loopenc",
+  "task.checkpoints={pfn: foldin/pilot_20261207-194224/0/checkpoint.pt, pfn_s1: foldin/pilot_20261207-194227/0/checkpoint.pt, encdec_untied: foldin/pilot_20261207-194232/0/checkpoint.pt, fixedpoint: foldin/pilot_20261207-194234/0/checkpoint.pt, loop1: foldin/pilot_20261208-095449/0/checkpoint.pt, loop1_short: foldin/pilot_20261208-095452/0/checkpoint.pt, loop2: foldin/pilot_20261208-095454/0/checkpoint.pt, loop3: foldin/pilot_20261208-095457/0/checkpoint.pt}"
+ ],
+ "backend": "detached",
+ "commit": "fc1dd1a4059b531b1e1032e03f80c0bd7c242668",
+ "branch": "HEAD",
+ "tag": "sweep/eval_loopenc/pilot_20261208-180401",
+ "allow_dirty": false,
+ "host": "ulysses",
+ "created": "2026-12-08T18:04:01",
+ "editable_dependencies": {},
+ "status_counts": {
+  "DONE": 1
+ },
+ "first_start": "2026-12-08T18:04:03",
+ "last_end": "2026-12-08T18:16:28",
+ "wall_h": 0.207,
+ "device_h": 0.0,
+ "snapshot_created": "2026-12-08T18:32:06",
+ "sweep_dir": "runs/eval_loopenc/pilot_20261208-180401"
+}
