@@ -98,6 +98,27 @@ def gp_oracle(priors, sets, ns, nugget: float) -> list[pd.DataFrame]:
     return rows
 
 
+class RefLogits:
+    """Predictions of the reference model (`task.kl_ref`) on the held-out sets, cached per (d, n): outputs of other
+    models are compared to it by KL(ref || model) on the test points (output space, not hidden states)."""
+
+    def __init__(self, model, sets):
+        self.model, self.sets, self._key, self._logits = model, sets, None, None
+
+    @torch.no_grad()
+    def __call__(self, d: int, n: int) -> torch.Tensor:
+        if self._key != (d, n):
+            (x, y, xt, _), nf = self.sets[d]
+            self._key, self._logits = (d, n), self.model(x[:, :n], y[:, :n], xt, n_features=nf)
+        return self._logits
+
+
+def kl_to(ref, d, n, logits, n_fn) -> np.ndarray:
+    if ref is None:
+        return np.full(n_fn, np.nan, dtype=np.float32)
+    return bar_kl(ref(d, n), logits).mean(-1).float().cpu().numpy()
+
+
 def fn_nll(model, logits, y) -> torch.Tensor:
     return model.bar_dist(logits.float(), y).mean(-1)
 
@@ -110,11 +131,12 @@ def mean_cos(mem: torch.Tensor) -> torch.Tensor:
 
 
 @torch.no_grad()
-def e0_plain(name, model, sets, ns) -> tuple[list[pd.DataFrame], list[pd.DataFrame]]:
+def e0_plain(name, model, sets, ns, ref=None) -> tuple[list[pd.DataFrame], list[pd.DataFrame]]:
     rows, mem_rows = [], []
     for d, ((x, y, xt, yt), nf) in sets.items():
         for n in ns:
             logits = model(x[:, :n], y[:, :n], xt, n_features=nf)
+            kl_r = kl_to(ref, d, n, logits, len(x))
             mean = model.bar_dist.mean(logits.float())
             rows.append(
                 pd.DataFrame(
@@ -126,6 +148,7 @@ def e0_plain(name, model, sets, ns) -> tuple[list[pd.DataFrame], list[pd.DataFra
                         function=np.arange(len(x)),
                         nll=fn_nll(model, logits, yt).cpu().numpy(),
                         sq_err=(mean - yt).square().mean(-1).cpu().numpy(),
+                        kl_ref=kl_r,
                     )
                 )
             )
@@ -140,8 +163,8 @@ def e0_plain(name, model, sets, ns) -> tuple[list[pd.DataFrame], list[pd.DataFra
 
 
 @torch.no_grad()
-def e1_cold(name, m: FixedPointPFN, sets, ns, ks, k_max, seed):
-    """Cold solves from zero and random states; E0 rows from the zero-init solve."""
+def e1_cold(name, m: FixedPointPFN, sets, ns, ks, k_max, seed, e0_ks=None, ref=None):
+    """Cold solves from zero and random states; E0 rows from the zero-init solve at e0_ks (default: all ks)."""
     e0, cold, init, mem_rows = [], [], [], []
     g = torch.Generator().manual_seed(seed)
     for d, ((x, y, xt, yt), nf) in sets.items():
@@ -155,6 +178,7 @@ def e1_cold(name, m: FixedPointPFN, sets, ns, ks, k_max, seed):
                     if k in ks:
                         logits = m.decode(m.memory(h), xt, nf)
                         nll = fn_nll(m, logits, yt).cpu().numpy()
+                        kl_r = kl_to(ref, d, n, logits, len(x))
                         cold.append(
                             pd.DataFrame(
                                 dict(
@@ -166,10 +190,11 @@ def e1_cold(name, m: FixedPointPFN, sets, ns, ks, k_max, seed):
                                     function=np.arange(len(x)),
                                     residual=res.cpu().numpy(),
                                     nll=nll,
+                                    kl_ref=kl_r,
                                 )
                             )
                         )
-                        if mode == "zero":
+                        if mode == "zero" and (e0_ks is None or k in e0_ks):
                             mean = m.bar_dist.mean(logits.float())
                             e0.append(
                                 pd.DataFrame(
@@ -181,6 +206,7 @@ def e1_cold(name, m: FixedPointPFN, sets, ns, ks, k_max, seed):
                                         function=np.arange(len(x)),
                                         nll=nll,
                                         sq_err=(mean - yt).square().mean(-1).cpu().numpy(),
+                                        kl_ref=kl_r,
                                     )
                                 )
                             )
@@ -212,8 +238,10 @@ def e1_cold(name, m: FixedPointPFN, sets, ns, ks, k_max, seed):
 
 
 @torch.no_grad()
-def e1_warm(name, m: FixedPointPFN, sets, n_olds, k_trace, k_max):
-    rows = []
+def e1_warm(name, m: FixedPointPFN, sets, n_olds, k_trace, k_max, keep_ks=None, tols=(1e-2, 1e-3, 1e-4)):
+    """-> (trace rows at k = 0 and keep_ks (default: every k), per-unit rows: loops to each residual tol).
+    shift = KL(converged new || converged old) on the test points: how far the point moves the belief."""
+    rows, loops = [], []
     for d, ((x, y, xt, _), nf) in sets.items():
         for n_old in n_olds:
             e = m.inject(x[:, : n_old + 1], y[:, : n_old + 1], nf)
@@ -223,12 +251,19 @@ def e1_warm(name, m: FixedPointPFN, sets, n_olds, k_trace, k_max):
             surprise = m.bar_dist(lg_new.float(), y[:, n_old : n_old + 1])[:, 0].cpu().numpy()
             h_t, _ = m.solve(e, m.init_state(e), k_max)
             target = m.decode(m.memory(h_t), xt, nf)
+            shift = bar_kl(target, m.decode(m.memory(h_old), xt, nf)).mean(-1).cpu().numpy()
             starts = {"warm": torch.cat([h_old, torch.zeros_like(e[:, -1:])], 1), "cold": m.init_state(e)}
             for start, h in starts.items():
                 res = torch.full((len(x),), float("nan"), device=e.device)
+                hit = {tol: np.full(len(x), np.inf) for tol in tols}
                 for k in range(0, k_trace + 1):
                     if k > 0:
                         h, res = m.step(h, e)
+                        r = res.cpu().numpy()
+                        for tol in tols:
+                            hit[tol] = np.where(np.isinf(hit[tol]) & (r < tol), k, hit[tol])
+                    if k > 0 and keep_ks is not None and k not in keep_ks:
+                        continue
                     kl = bar_kl(target, m.decode(m.memory(h), xt, nf)).mean(-1)
                     rows.append(
                         pd.DataFrame(
@@ -242,10 +277,25 @@ def e1_warm(name, m: FixedPointPFN, sets, n_olds, k_trace, k_max):
                                 residual=res.cpu().numpy(),
                                 kl=kl.cpu().numpy(),
                                 surprise=surprise,
+                                shift=shift,
                             )
                         )
                     )
-    return rows
+                loops.append(
+                    pd.DataFrame(
+                        dict(
+                            model=name,
+                            d=d,
+                            n_old=n_old,
+                            start=start,
+                            function=np.arange(len(x)),
+                            surprise=surprise,
+                            shift=shift,
+                            **{f"loops_{tol:g}": hit[tol] for tol in tols},
+                        )
+                    )
+                )
+    return rows, loops
 
 
 @torch.no_grad()
@@ -328,8 +378,13 @@ def eval_foldin(cfg: DictConfig, run: Run) -> float:
     prior_cfg = to_dict(cfg.prior)
     sets, priors = held_out(prior_cfg, list(t.dims), t.n_functions, t.n_max, t.n_test, t.data_seed, dev)
     runs_root = Path(cfg.paths.runs)
-    e0, cold, init, warm, seq, mem = [], [], [], [], [], []
+    e0, mem, per_model = [], [], {}
     records = []
+    e1 = t.e1
+    ref = None
+    if t.get("kl_ref"):
+        ref_model, _ = load_model(runs_root / t.checkpoints[t.kl_ref], dev)
+        ref = RefLogits(ref_model, sets)
     for name, rel in t.checkpoints.items():
         model, ck = load_model(runs_root / rel, dev)
         records.append(
@@ -344,15 +399,18 @@ def eval_foldin(cfg: DictConfig, run: Run) -> float:
         )
         print(f"{name}: {records[-1]}", flush=True)
         if isinstance(model, FixedPointPFN):
-            a, b, c, mm = e1_cold(name, model, sets, list(t.context_sizes), set(t.e1.ks), t.e1.k_max, cfg.seed)
+            e0_ks = set(e1.e0_ks) if e1.get("e0_ks") else None
+            a, b, c, mm = e1_cold(
+                name, model, sets, list(t.context_sizes), set(e1.ks), e1.k_max, cfg.seed, e0_ks=e0_ks, ref=ref
+            )
+            keep = set(e1.warm_ks) if e1.get("warm_ks") else None
+            w, wl = e1_warm(name, model, sets, list(e1.n_olds), e1.k_trace, e1.k_max, keep_ks=keep)
+            sq = e1_seq(name, model, sets, list(e1.k_warms), list(e1.ts), e1.k_max, cfg.seed)
             e0 += a
-            cold += b
-            init += c
             mem += mm
-            warm += e1_warm(name, model, sets, list(t.e1.n_olds), t.e1.k_trace, t.e1.k_max)
-            seq += e1_seq(name, model, sets, list(t.e1.k_warms), list(t.e1.ts), t.e1.k_max, cfg.seed)
+            per_model[name] = dict(e1_cold=b, e1_init=c, e1_warm=w, e1_warm_loops=wl, e1_seq=sq)
         else:
-            a, mm = e0_plain(name, model, sets, list(t.context_sizes))
+            a, mm = e0_plain(name, model, sets, list(t.context_sizes), ref=ref)
             e0 += a
             mem += mm
         print(f"{name}: done", flush=True)
@@ -377,9 +435,19 @@ def eval_foldin(cfg: DictConfig, run: Run) -> float:
     run.log_table("e0", e0_df)
     run.log_table("e0_paired", pairs_df)
     run.log_table("checkpoints", pd.DataFrame(records))
-    for name, rows in (("e1_cold", cold), ("e1_init", init), ("e1_warm", warm), ("e1_seq", seq), ("memory", mem)):
-        if rows:
-            run.log_table(name, pd.concat(rows, ignore_index=True))
+    if mem:
+        run.log_table("memory", pd.concat(mem, ignore_index=True))
+    # E1 tables: one per model when per_model_tables (each stays under the 2 MB commit limit), else one per kind
+    kinds = ("e1_cold", "e1_init", "e1_warm", "e1_warm_loops", "e1_seq")
+    for kind in kinds:
+        if t.get("per_model_tables", False):
+            for name, tabs in per_model.items():
+                if tabs[kind]:
+                    run.log_table(f"{kind}__{name}", pd.concat(tabs[kind], ignore_index=True))
+        else:
+            rows = [r for tabs in per_model.values() for r in tabs[kind]]
+            if rows:
+                run.log_table(kind, pd.concat(rows, ignore_index=True))
     summary = {}
     for r in pairs:
         key = f"e0/{r['model']}-{r['ref']}".replace("@", "_")

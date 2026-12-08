@@ -1,0 +1,25 @@
+# @package _global_
+# Fold-in E1(d) follow-up (#9): the loop encoder alone. FixedPointPFN (n_loop_layers distinct blocks per loop,
+# weight-tied across loops) + untied cross-attention decoder, trained on cold solves only (no fold-in terms):
+# loss = NLL of the cold solve after K_cold ~ U{k_cold} loops from a zero or random state, gradients through the
+# last `bptt` loops. k_cold [16, 48] reaches the fixed point (pilot: NLL flat from K ~ 16), so training sees the
+# converged state that evaluation uses; k_cold [2, 16] is the pilot's transient regime.
+surrogate:
+  _target_: pfn_repro.experimental.foldin.FixedPointPFN
+  d_model: 64
+  n_heads: 4
+  d_ff: 128
+  n_bins: 64
+  n_dec_layers: 4
+  alpha: 0.5
+  spectral_qk: true
+  k_eval: 32
+  init_std: 1.0
+  n_loop_layers: 1
+task:
+  trainer_cls: pfn_repro.experimental.foldin.FoldinTrainer
+  trainer:
+    fold_in: false
+    k_cold: [16, 48]
+    bptt: 5
+    p_random_init: 0.5

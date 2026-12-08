@@ -137,3 +137,27 @@ more machinery than fits one night and are out of scope. Allowed launches: scrat
   - Is the E1(d) gap due to training on transients (the training residual rose to 0.17), or due to the capacity of
     one shared block?
   - E2 and E3 were not started (out of scope for the night).
+
+### 2026-12-08 10:20 — Mandate 2: loop encoder alone, capacity, zero-shot fold-in (notebook 08)
+
+- From the user (2026-12-08):
+  - evaluate the loop encoder + cross-attention decoder alone, in NLL and KL to the PFN, before any fold-in
+    training;
+  - attack E1(d), including a capacity ablation with 1, 2 and 3 blocks per loop;
+  - run it on ulysses;
+  - keep the cold/warm design and the chaining experiment;
+  - plan the fold-in ablation (plain append vs a learned novelty marker vs two-way cross-attention) on top;
+  - always track the residual;
+  - compare on outputs, not hidden states.
+- Log `2026-12-07_eval-foldin` §1 was rewritten with the architectures, the comparisons and the conclusions.
+  Surprise / contraction numbers were added from `e1_warm` / `e1_cold` of snapshot
+  `results/eval_foldin/pilot_20261208-022338`.
+- Code:
+  - `FixedPointPFN(n_loop_layers)`;
+  - `FoldinTrainer(fold_in=False)`, cold solves only;
+  - eval_foldin gains KL(ref ‖ model) on outputs (`kl_ref`), belief shift, loops-to-tol per unit, per-model E1
+    tables, and e0/warm k grids;
+  - surrogate `loopenc`, experiment `eval_loopenc`, notebook 08 description (pre-registered), driver
+    `scripts/loopenc_driver.sh`.
+- Allowed launches: four `foldin` pilot sweeps (loop1, loop1_short, loop2, loop3) plus one `eval_loopenc` pilot,
+  on ulysses when it is idle.

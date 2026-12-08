@@ -75,3 +75,39 @@ def test_foldin_trainer_runs_and_logs() -> None:
     ).run()
     assert all(torch.isfinite(torch.tensor(mt["nll/train"])) for mt in logs)
     assert any("foldin/kl" in mt for mt in logs)
+
+
+def test_loop_layers_and_cold_only_training() -> None:
+    torch.manual_seed(0)
+    m1 = FixedPointPFN(max_x_dim=3, d_model=16, n_heads=2, d_ff=32, n_bins=16, n_dec_layers=1)
+    m3 = FixedPointPFN(max_x_dim=3, d_model=16, n_heads=2, d_ff=32, n_bins=16, n_dec_layers=1, n_loop_layers=3)
+    assert len(m3.phi_extra) == 2 and len(m1.phi_extra) == 0
+    # a 1-layer checkpoint (pilot) still loads into the 1-layer model: same parameter names
+    assert set(m1.state_dict()) <= set(m3.state_dict())
+    x, y, xt, nf = _data()
+    p = torch.randperm(x.shape[1])
+    m3.eval()
+    torch.testing.assert_close(m3(x, y, xt, nf, K=6), m3(x[:, p], y[:, p], xt, nf, K=6), atol=1e-5, rtol=1e-5)
+
+    prior = build_prior("rff_gp", batch_size=4, x_dim=2, seed=0, n_rff=64)
+    m = FixedPointPFN(max_x_dim=2, d_model=16, n_heads=2, d_ff=32, n_bins=16, n_dec_layers=1, n_loop_layers=2)
+    logs = []
+    FoldinTrainer(
+        prior=prior,
+        model=m,
+        seed=0,
+        n_steps=4,
+        min_train=1,
+        max_train=6,
+        n_test=8,
+        warmup_steps=2,
+        log_every=1,
+        on_log=lambda s, mt: logs.append(mt),
+        k_cold=(3, 6),
+        bptt=2,
+        fold_in=False,
+    ).run()
+    assert all(torch.isfinite(torch.tensor(mt["nll/train"])) for mt in logs)
+    assert all("foldin/kl" not in mt and "foldin/nll_warm" not in mt and "foldin/res_cold" in mt for mt in logs)
+    # cold-only: the logged train loss is the cold NLL
+    assert all(abs(mt["nll/train"] - mt["foldin/nll_cold"]) < 1e-4 for mt in logs)

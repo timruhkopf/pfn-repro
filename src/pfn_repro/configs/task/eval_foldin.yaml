@@ -12,6 +12,8 @@ n_boot: 2000
 gp_oracle_nugget: 1.0e-4  # reference: exact SE GP with the true hyperparameters (null: skip)
 decision_ns: [1, 5, 10, 20, 50, 100]
 pairs: []                # [model, ref] pairs for e0_paired (model keys; fixed-point as name@K<k>)
+kl_ref: null             # checkpoint name: every model's predictions are compared to it by KL(ref || model)
+per_model_tables: false  # E1 tables as <kind>__<model> (keeps each file under the commit limit)
 e1:
   k_max: 128             # "converged" solve
   ks: [1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128]
@@ -19,3 +21,5 @@ e1:
   k_trace: 64
   k_warms: [1, 2, 4, 8, 16]
   ts: [5, 10, 20, 50, 100]
+  e0_ks: null           # K values of fixed-point models in the e0 table (null: all ks)
+  warm_ks: null         # k values kept in the e1_warm trace (null: every k up to k_trace); loops-to-tol use every k

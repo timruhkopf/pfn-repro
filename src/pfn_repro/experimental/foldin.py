@@ -16,6 +16,9 @@ so e_i depends only on z_i), then one weight-tied block f is iterated with dampi
 h* = f(h*, e). A fold-in appends the new token (state 0) to the old solution and iterates again. The decoder
 is an untied stack of cross-attention blocks reading the memory.
 
+`n_loop_layers` > 1 makes f a stack of distinct blocks per loop (capacity ablation); `FoldinTrainer(fold_in=False)`
+trains the loop encoder alone on cold solves (follow-up, notebook 08).
+
 `FoldinTrainer` trains `FixedPointPFN` on insertion steps (design notes, Training): per batch a cold solve of
 the full context (random K_cold, zero or random init) and a warm fold-in of the last k_new points into a
 detached, cold-solved memory of the rest (random K_warm); loss = NLL(warm) + NLL(cold)
@@ -116,8 +119,8 @@ class LoopBlock(nn.Module):
         self.ln_f_in, self.ln_f_out = nn.LayerNorm(d_model), nn.LayerNorm(d_model)
         self.ff = nn.Sequential(nn.Linear(d_model, d_ff), nn.GELU(), nn.Linear(d_ff, d_model))
 
-    def forward(self, h: torch.Tensor, e: torch.Tensor) -> torch.Tensor:
-        u = h + e
+    def forward(self, h: torch.Tensor, e: torch.Tensor | None = None) -> torch.Tensor:
+        u = h if e is None else h + e
         u = self.ln_a_out(u + self.attn(self.ln_a_in(u)))
         return self.ln_f_out(u + self.ff(self.ln_f_in(u)))
 
@@ -135,6 +138,7 @@ class FixedPointPFN(nn.Module):
         spectral_qk: bool = True,
         k_eval: int = 32,
         init_std: float = 1.0,
+        n_loop_layers: int = 1,
     ) -> None:
         super().__init__()
         self.max_x_dim, self.alpha, self.k_eval, self.init_std = max_x_dim, alpha, k_eval, init_std
@@ -143,6 +147,11 @@ class FixedPointPFN(nn.Module):
             nn.LayerNorm(d_model), nn.Linear(d_model, d_ff), nn.GELU(), nn.Linear(d_ff, d_model)
         )
         self.phi = LoopBlock(d_model, n_heads, d_ff, spectral_qk)
+        # n_loop_layers > 1: f is a stack of distinct blocks (the first gets the injection), still weight-tied
+        # across loops: the capacity ablation of E1(d)
+        self.phi_extra = nn.ModuleList(
+            [LoopBlock(d_model, n_heads, d_ff, spectral_qk) for _ in range(n_loop_layers - 1)]
+        )
         self.mem_ln = nn.LayerNorm(d_model)
         self.test_x_embed = nn.Linear(max_x_dim, d_model)
         self.test_placeholder = nn.Parameter(torch.zeros(d_model))
@@ -166,9 +175,15 @@ class FixedPointPFN(nn.Module):
             return (z.to(e.device, e.dtype)) * self.init_std
         raise ValueError(mode)
 
+    def f(self, h: torch.Tensor, e: torch.Tensor) -> torch.Tensor:
+        h = self.phi(h, e)
+        for block in self.phi_extra:
+            h = block(h)
+        return h
+
     def step(self, h: torch.Tensor, e: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """One damped loop -> (new state, relative residual ||f(h) - h|| / ||f(h)|| per batch item)."""
-        fh = self.phi(h, e)
+        fh = self.f(h, e)
         res = (fh - h).flatten(1).norm(dim=1) / fh.flatten(1).norm(dim=1).clamp_min(1e-8)
         return (1 - self.alpha) * h + self.alpha * fh, res
 
@@ -221,9 +236,11 @@ class FoldinTrainer(PFNTrainer):
         bptt: int = 5,
         lam_kl: float = 1.0,
         p_random_init: float = 0.5,
+        fold_in: bool = True,
         **kwargs,
     ) -> None:
         super().__init__(*args, **kwargs)
+        self.fold_in = fold_in  # False: cold solves only, loss = NLL(cold) (the loop encoder alone)
         self.k_cold, self.k_warm = tuple(k_cold), tuple(k_warm)
         self.max_new, self.bptt, self.lam_kl, self.p_random_init = max_new, bptt, lam_kl, p_random_init
         self._kgen = torch.Generator().manual_seed(self.seed + 7919)
@@ -245,7 +262,7 @@ class FoldinTrainer(PFNTrainer):
         h_c, res_c = m.solve(e, self._init(m, e), k_c, grad_last=self.bptt)
         logits_cold = m.decode(m.memory(h_c), xt, nf)
         aux = {"res_cold": res_c.float().mean().detach(), "K_cold": torch.tensor(float(k_c))}
-        if n >= 2:
+        if self.fold_in and n >= 2:
             k_new = self._randint(1, min(self.max_new, n - 1))
             e_old = e[:, : n - k_new]
             with torch.no_grad():
@@ -262,9 +279,13 @@ class FoldinTrainer(PFNTrainer):
         return logits
 
     def loss(self, logits: torch.Tensor, y_te: torch.Tensor) -> torch.Tensor:
-        nll_w = self.bar_dist(logits.float(), y_te).mean()
         nll_c = self.bar_dist(self._aux["logits_cold"].float(), y_te).mean()
-        self._aux.update(nll_warm=nll_w.detach(), nll_cold=nll_c.detach())
+        self._aux.update(nll_cold=nll_c.detach())
+        if not self.fold_in:  # logits are the cold logits
+            self._aux.pop("kl", None)
+            return nll_c
+        nll_w = self.bar_dist(logits.float(), y_te).mean()
+        self._aux.update(nll_warm=nll_w.detach())
         return nll_w + nll_c + self.lam_kl * self._aux["kl"]
 
     @property
