@@ -161,3 +161,19 @@ more machinery than fits one night and are out of scope. Allowed launches: scrat
     `scripts/loopenc_driver.sh`.
 - Allowed launches: four `foldin` pilot sweeps (loop1, loop1_short, loop2, loop3) plus one `eval_loopenc` pilot,
   on ulysses when it is idle.
+
+### 2026-12-08 10:00 — Loop-encoder arms launched (d3f1c6d on ulysses)
+
+- Driver `~/loopenc_driver.sh` (PID 2560803), log `~/loopenc_driver.log`. The Direction D session holds off the GPU
+  until "all done".
+- Calibration, each arm alone (s/step): loop1 0.067, loop1_short 0.037, loop2 0.110, loop3 0.157. The eval sanity
+  check passed. n_steps = 155 000 for every arm (the references have 167k; noted in notebook 08's limits).
+- Sweeps:
+  - `foldin/pilot_20261208-095449` (loop1)
+  - `-095452` (loop1_short)
+  - `-095454` (loop2)
+  - `-095457` (loop3)
+- Verified at 09:59: all four are training with finite NLL. Training residual after K_cold loops: loop1 0.002,
+  loop1_short 0.18, loop2 0.07, loop3 0.05 (step ≤ 2500, `tracking/metrics.jsonl`).
+- ETA, from the concurrent rates (0.09–0.25 s/step): training finishes ~18:00–19:00 and the eval ~19:00–20:00.
+  The deadline stop is 2026-12-09T06:30.
