@@ -268,7 +268,71 @@ def bar_kl(logits_p: torch.Tensor, logits_q: torch.Tensor) -> torch.Tensor:
     return (lp.exp() * (lp - lq)).sum(-1)
 
 
-class FoldinTrainer(PFNTrainer):
+# --- coherence: the martingale property of the update (design notes, "Assessment after the pilot", A) ----------
+def bar_cdf_bins(bar_dist, logits: torch.Tensor) -> torch.Tensor:
+    """CDF at the upper bin borders: [..., n_bins]."""
+    return torch.cumsum(torch.softmax(logits.float(), -1), -1)
+
+
+def cramer_split(bar_dist, logits_p: torch.Tensor, logits_a: torch.Tensor, logits_b: torch.Tensor) -> torch.Tensor:
+    """Unbiased estimate of the squared Cramer distance between the predictive p and the average of its updates.
+    logits_p: [B, N, bins] (held fixed); logits_a, logits_b: [B, M, N, bins], two independent halves of the sampled
+    updates. <F_p - mean_A F, F_p - mean_B F> (weighted by bin widths) has expectation ||F_p - E F||^2: a plug-in
+    distance to an M-sample mean would be biased upward by the samples' spread (and push towards ignoring data)."""
+    w = bar_dist.bucket_widths
+    fp = bar_cdf_bins(bar_dist, logits_p).detach()
+    fa = bar_cdf_bins(bar_dist, logits_a).mean(1)
+    fb = bar_cdf_bins(bar_dist, logits_b).mean(1)
+    return ((fp - fa) * (fp - fb) * w).sum(-1).mean()
+
+
+def update_logits(model, batch: dict, x_q: torch.Tensor, y_new: torch.Tensor, h_old=None, K: int = 8, grad_last=None):
+    """Predictives after one observation: p(. | D + (x_q, y_m), x_test) for every sample m.
+    batch: x_train [B, n, d], y_train [B, n], x_test [B, Nt, d], n_features [B]; x_q [B, 1, d]; y_new [B, M].
+    A FixedPointPFN folds (x_q, y_m) into the memory states h_old (of D, required) with K loops; any other surrogate
+    re-runs with (x_q, y_m) appended to its context. -> logits [B, M, Nt, bins]."""
+    x, y, xt, nf = batch["x_train"], batch["y_train"], batch["x_test"], batch["n_features"]
+    B, M = y_new.shape
+    rep = lambda t: t.repeat_interleave(M, 0)  # noqa: E731
+    xq = rep(x_q)
+    yq = y_new.reshape(B * M, 1)
+    if isinstance(model, FixedPointPFN):
+        if h_old is None:
+            raise ValueError("FixedPointPFN updates need the memory states of D")
+        e = model.inject(torch.cat([rep(x), xq], 1), torch.cat([rep(y), yq], 1), rep(nf))
+        h, _ = model.fold_in(rep(h_old), e, x.shape[1], K, grad_last=grad_last)
+        logits = model.decode(model.memory(h), rep(xt), rep(nf))
+    else:
+        logits = model(torch.cat([rep(x), xq], 1), torch.cat([rep(y), yq], 1), rep(xt), n_features=rep(nf))
+    return logits.reshape(B, M, *logits.shape[1:])
+
+
+class MartingaleMixin:
+    """Adds lam_mart * L_mart to the NLL. L_mart: for mart_batch functions of the batch, one query x_q (a random test
+    point), 2 * mart_half samples y_m ~ p(. | D, x_q) (no gradient through the sampling); the update predictives on
+    all test points must average back to p(. | D, x_test) (`cramer_split`, the current predictive held fixed)."""
+
+    def _mart_init(self, lam_mart: float, mart_batch: int, mart_half: int, mart_k: int) -> None:
+        self.lam_mart, self.mart_batch, self.mart_half, self.mart_k = lam_mart, mart_batch, mart_half, mart_k
+        self._mgen = torch.Generator().manual_seed(self.seed + 104729)  # type: ignore[attr-defined]
+        self._mart_log: dict[str, float] = {}
+
+    def mart_loss(self, batch: dict, logits: torch.Tensor, h_old=None, grad_last=None) -> torch.Tensor:
+        model = self.model  # type: ignore[attr-defined]
+        b = min(self.mart_batch, batch["x_train"].shape[0])
+        sub = {k: v[:b] for k, v in batch.items()}
+        nt = sub["x_test"].shape[1]
+        j = int(torch.randint(0, nt, (1,), generator=self._mgen).item())
+        x_q = sub["x_test"][:, j : j + 1]
+        lp = logits[:b].detach()
+        y_new = model.bar_dist.sample(lp[:, j].float(), 2 * self.mart_half, generator=self._mgen)
+        upd = update_logits(model, sub, x_q, y_new, None if h_old is None else h_old[:b], self.mart_k, grad_last)
+        l_mart = cramer_split(model.bar_dist, lp, upd[:, : self.mart_half], upd[:, self.mart_half :])
+        self._mart_log = {"mart/cramer": float(l_mart.detach())}
+        return l_mart
+
+
+class FoldinTrainer(MartingaleMixin, PFNTrainer):
     """PFNTrainer for `FixedPointPFN` on insertion steps (module docstring). Logged `nll/train` is the total loss."""
 
     def __init__(
@@ -281,9 +345,14 @@ class FoldinTrainer(PFNTrainer):
         lam_kl: float = 1.0,
         p_random_init: float = 0.5,
         fold_in: bool = True,
+        lam_mart: float = 0.0,
+        mart_batch: int = 16,
+        mart_half: int = 4,
+        mart_k: int = 8,
         **kwargs,
     ) -> None:
         super().__init__(*args, **kwargs)
+        self._mart_init(lam_mart, mart_batch, mart_half, mart_k)
         self.fold_in = fold_in  # False: cold solves only, loss = NLL(cold) (the loop encoder alone)
         self.k_cold, self.k_warm = tuple(k_cold), tuple(k_warm)
         self.max_new, self.bptt, self.lam_kl, self.p_random_init = max_new, bptt, lam_kl, p_random_init
@@ -318,18 +387,23 @@ class FoldinTrainer(PFNTrainer):
             aux.update(res_warm=res_w.float().mean().detach(), K_warm=torch.tensor(float(k_w)))
         else:
             logits, kl = logits_cold, logits_cold.new_zeros(())
-        self._aux = dict(aux, logits_cold=logits_cold, kl=kl)
+        self._aux = dict(aux, logits_cold=logits_cold, kl=kl, h_cold=h_c, batch=batch)
         return logits
 
     def loss(self, logits: torch.Tensor, y_te: torch.Tensor) -> torch.Tensor:
         nll_c = self.bar_dist(self._aux["logits_cold"].float(), y_te).mean()
         self._aux.update(nll_cold=nll_c.detach())
+        self._mart_log = {}
+        mart = nll_c.new_zeros(())
+        if self.lam_mart > 0:  # updates fold into the (detached) cold memory of D
+            h_old = self._aux["h_cold"].detach()
+            mart = self.lam_mart * self.mart_loss(self._aux["batch"], self._aux["logits_cold"], h_old, self.bptt)
         if not self.fold_in:  # logits are the cold logits
             self._aux.pop("kl", None)
-            return nll_c
+            return nll_c + mart
         nll_w = self.bar_dist(logits.float(), y_te).mean()
         self._aux.update(nll_warm=nll_w.detach())
-        return nll_w + nll_c + self.lam_kl * self._aux["kl"]
+        return nll_w + nll_c + self.lam_kl * self._aux["kl"] + mart
 
     @property
     def log_extra(self) -> dict[str, float]:
@@ -339,7 +413,39 @@ class FoldinTrainer(PFNTrainer):
                 v = float(self._aux[k].detach().float().item())
                 if math.isfinite(v):
                     out[f"foldin/{k}"] = v
-        return out
+        return {**out, **self._mart_log}
 
 
-__all__ = ["EncDecPFN", "FixedPointPFN", "FoldinTrainer", "bar_kl"]
+class MartingaleTrainer(MartingaleMixin, PFNTrainer):
+    """PFNTrainer + martingale loss for any re-run surrogate (the PFN + martingale-loss baseline)."""
+
+    def __init__(self, *args, lam_mart: float = 0.0, mart_batch: int = 16, mart_half: int = 4, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self._mart_init(lam_mart, mart_batch, mart_half, 0)
+        self._batch: dict = {}
+
+    def forward(self, batch: dict) -> torch.Tensor:
+        self._batch = batch
+        return self.model(**batch)
+
+    def loss(self, logits: torch.Tensor, y_te: torch.Tensor) -> torch.Tensor:
+        nll = self.bar_dist(logits.float(), y_te).mean()
+        self._mart_log = {}
+        if self.lam_mart <= 0:
+            return nll
+        return nll + self.lam_mart * self.mart_loss(self._batch, logits)
+
+    @property
+    def log_extra(self) -> dict[str, float]:
+        return dict(self._mart_log)
+
+
+__all__ = [
+    "EncDecPFN",
+    "FixedPointPFN",
+    "FoldinTrainer",
+    "MartingaleTrainer",
+    "bar_kl",
+    "cramer_split",
+    "update_logits",
+]

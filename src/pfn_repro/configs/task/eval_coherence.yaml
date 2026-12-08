@@ -1,0 +1,19 @@
+# Coherence (A) and self-certification (B) eval (#9; tasks/eval_coherence.py; notebook 09).
+name: eval_coherence
+device: auto
+checkpoints: {}          # name -> checkpoint path relative to paths.runs
+seed_partner: {}         # name -> name of an independently trained twin (ensemble-certificate baseline)
+dims: [1, 2, 4]
+n_functions: 128
+n_max: 100
+n_test: 41               # test point 0 is the update query of `gap`; the rest are where predictives are compared
+data_seed: 777000        # disjoint from training and eval_foldin (666000)
+gp_oracle_nugget: 1.0e-6
+fold_k: 32               # loops per fold-in (FixedPointPFN updates)
+k_eval: 64               # loops of a cold solve
+sources: [in_prior, short_ls]
+short_ls_range: [0.002, 0.008]   # below the prior's U(0.01, 5), as in eval_filter
+gap: {ns: [1, 5, 20, 50], half: 16}
+drift: {n_functions: 32, n_test: 20, ns: [5, 20], R: 64, rs: [1, 4, 16, 64], C: 16}
+xstar: {dims: [1, 2], n_functions: 32, ns: [3, 10], G: 49, C: 64, C_oracle: 2000}
+cert: {ns: [5, 20, 50], k_cert: 128}

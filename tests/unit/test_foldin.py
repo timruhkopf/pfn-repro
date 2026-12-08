@@ -157,3 +157,72 @@ def test_fold_modes() -> None:
             bptt=2,
         ).run()
         assert all(torch.isfinite(torch.tensor(d["nll/train"])) for d in logs)
+
+
+def test_cramer_split_is_unbiased() -> None:
+    from pfn_repro.experimental.foldin import cramer_split
+
+    torch.manual_seed(0)
+    m = FixedPointPFN(max_x_dim=2, d_model=16, n_heads=2, d_ff=32, n_bins=16, n_dec_layers=1)
+    bd = m.bar_dist
+    lp = torch.randn(1, 1, 16)
+    center = torch.randn(1, 1, 1, 16)
+    w = bd.bucket_widths
+    # updates: logits = center + noise; exact ||F_p - E F||^2 by a large Monte Carlo
+    big = torch.softmax(center + 0.7 * torch.randn(1, 200_000, 1, 16), -1).cumsum(-1).mean(1)
+    fp = torch.softmax(lp, -1).cumsum(-1)
+    exact = ((fp - big) ** 2 * w).sum(-1).mean()
+    est = torch.stack(
+        [
+            cramer_split(bd, lp, center + 0.7 * torch.randn(1, 2, 1, 16), center + 0.7 * torch.randn(1, 2, 1, 16))
+            for _ in range(4000)
+        ]
+    ).mean()
+    assert abs(float(est - exact)) < 0.05 * float(exact) + 1e-6
+
+
+def test_update_logits_and_martingale_trainers() -> None:
+    from pfn_repro.experimental.foldin import MartingaleTrainer, update_logits
+
+    torch.manual_seed(0)
+    x, y, xt, nf = _data(n=6)
+    batch = dict(x_train=x, y_train=y, x_test=xt, n_features=nf)
+    xq, yn = xt[:, :1], torch.rand(x.shape[0], 3)
+    pfn = PFN(**KW).eval()
+    up = update_logits(pfn, batch, xq, yn)
+    assert up.shape == (x.shape[0], 3, xt.shape[1], KW["n_bins"])
+    torch.testing.assert_close(
+        up[:, 1], pfn(torch.cat([x, xq], 1), torch.cat([y, yn[:, 1:2]], 1), xt, n_features=nf), atol=1e-5, rtol=1e-5
+    )
+    fp = FixedPointPFN(max_x_dim=3, d_model=16, n_heads=2, d_ff=32, n_bins=16, n_dec_layers=1).eval()
+    e = fp.inject(x, y, nf)
+    h_old, _ = fp.solve(e, fp.init_state(e), 50)
+    up = update_logits(fp, batch, xq, yn, h_old=h_old, K=5)
+    e2 = fp.inject(torch.cat([x, xq], 1), torch.cat([y, yn[:, 2:3]], 1), nf)
+    h, _ = fp.fold_in(h_old, e2, 6, 5)
+    torch.testing.assert_close(up[:, 2], fp.decode(fp.memory(h), xt, nf), atol=1e-5, rtol=1e-5)
+
+    prior = build_prior("rff_gp", batch_size=4, x_dim=2, seed=0, n_rff=64)
+    for trainer, model in (
+        (MartingaleTrainer, PFN(max_x_dim=2, d_model=16, n_heads=2, n_layers=2, d_ff=32, n_bins=16)),
+        (FoldinTrainer, FixedPointPFN(max_x_dim=2, d_model=16, n_heads=2, d_ff=32, n_bins=16, n_dec_layers=1)),
+    ):
+        logs = []
+        extra = dict(fold_in=False, k_cold=(2, 4), bptt=2, mart_k=2) if trainer is FoldinTrainer else {}
+        trainer(
+            prior=prior,
+            model=model,
+            seed=0,
+            n_steps=3,
+            min_train=2,
+            max_train=6,
+            n_test=8,
+            warmup_steps=1,
+            log_every=1,
+            on_log=lambda s, d, logs=logs: logs.append(d),
+            lam_mart=10.0,
+            mart_batch=2,
+            mart_half=2,
+            **extra,
+        ).run()
+        assert all("mart/cramer" in d and torch.isfinite(torch.tensor(d["nll/train"])) for d in logs)
