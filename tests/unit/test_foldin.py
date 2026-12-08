@@ -1,5 +1,6 @@
 """Fold-in models (#9, experimental/foldin.py): the E0 twin is exact, the fixed-point encoder trains."""
 
+import pytest
 import torch
 
 from pfn_repro.experimental.foldin import EncDecPFN, FixedPointPFN, FoldinTrainer, bar_kl
@@ -117,19 +118,26 @@ def test_fold_modes() -> None:
     torch.manual_seed(0)
     kw = dict(max_x_dim=3, d_model=16, n_heads=2, d_ff=32, n_bins=16, n_dec_layers=1)
     x, y, xt, nf = _data(n=7)
-    for mode in ("append", "marker", "twoway"):
+    for mode in ("append", "belief", "twoway"):
         m = FixedPointPFN(**kw, fold_mode=mode).eval()
-        if mode == "marker":
-            with torch.no_grad():
-                m.new_state.normal_()
         e = m.inject(x, y, nf)
         h_old, _ = m.solve(e[:, :5], m.init_state(e[:, :5]), 200)
-        h, _ = m.fold_in(h_old, e, 5, 200)
+        if mode == "belief":
+            with pytest.raises(ValueError):
+                m.fold_in(h_old, e, 5, 1)
+            # zero-initialised map: identical to append before training
+            h0 = m.fold_init(h_old, e[:, 5:], x[:, 5:], nf)
+            torch.testing.assert_close(h0, torch.cat([h_old, torch.zeros_like(e[:, 5:])], 1))
+            with torch.no_grad():
+                m.belief_proj.weight.normal_(0, 0.3)
+            h0 = m.fold_init(h_old, e[:, 5:], x[:, 5:], nf)
+            assert h0[:, 5:].abs().sum() > 0
+        h, _ = m.fold_in(h_old, e, 5, 200, x_new=x[:, 5:], n_features=nf)
         assert h.shape == e.shape and torch.isfinite(h).all()
         if mode == "append":  # the pilot's fold-in, exactly
             ref, _ = m.solve(e, torch.cat([h_old, torch.zeros_like(e[:, 5:])], 1), 200)
             torch.testing.assert_close(h, ref)
-        if mode in ("append", "marker"):  # same map, unique fixed point: the cold solve of all 7
+        if mode in ("append", "belief"):  # same map, unique fixed point: the cold solve of all 7
             cold, _ = m.solve(e, m.init_state(e), 400)
             torch.testing.assert_close(h, cold, atol=1e-4, rtol=1e-4)
         if mode == "twoway":  # invariant to the order of the old context

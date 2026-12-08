@@ -552,3 +552,86 @@ acquisitions (B).
     new data.
 - **Parked:** Phase 2 fold modes, and `eval_filter`'s batch / budget / monitor parts. The code is written and tested
   (fc39c58). The monitor's misspecified sources are reused by the certificate test.
+
+## The update process, and starting new tokens from the current belief (2026-12-08, afternoon)
+
+### The update, step by step
+
+The context D is held as states h_1..h_n, one per observation, at the fixed point of h = (1 − α)h + α·f(h, e).
+1. **Inject.** A new observation (x_z, y_z) becomes e_z = MLP(x_z, y_z). This part is fixed and carries the data.
+2. **Start.** The new token gets a start state h_z. The default is h_z = 0: not yet processed. The old tokens keep
+   their converged states.
+3. **Loop.** Each loop applies the same map f to all n + 1 tokens. The new token reads the context and learns where
+   it sits relative to the data. The old tokens read the new token and revise themselves.
+4. **Stop.** Loop until the residual is below tolerance. The result is the fixed point of D ∪ {z}, the same as a cold
+   solve, whatever the start and the order.
+5. **Decode.** Queries cross-attend to LN(h) to give the predictive.
+
+The start state changes only the path, never the fixed point. Zero stays the default and the safe route. The learned
+marker is dropped: it carries nothing about z or D.
+
+### The belief start (user's proposal)
+
+**Idea.** In a sequential process we asked about x_z before evaluating it. The decoder's final hidden state at x_z
+under the old memory, b_z = decode_hidden(M_D, x_z), is the belief we held there: the state the bar head reads. Start
+the new token from it, h_z = W·b_z, and let the loops correct it with the evidence in e_z. This is the Kalman
+predict/update split: the prediction is the start, the observation enters through e_z, and the loops compute the
+correction from the innovation.
+
+**Implemented** as `fold_mode="belief"`. W is linear and zero-initialised, so the mode starts out identical to append
+and can be fine-tuned from it. b_z is treated as a cached input, without gradient.
+
+**When the cache is missing.** In every case below, b_z costs one decoder pass under the current memory, so the cache
+is an optimisation, not a requirement.
+- Points we did not choose: the initial design, warm-start data, data from another worker, merged memories.
+- Stale caches: in async or batch BO, other points were folded in between the query and the observation. The cache
+  is then the belief under an older memory: still a start, but not the current belief.
+- The acquisition optimiser's final x was never decoded exactly. This is rare.
+- A different fidelity or noise level at evaluation than at query.
+
+**Upper bound, measured before any training.** CPU probe on the pilot `fixedpoint` model (scratch, 2026-12-08, 128
+functions, KL to the converged posterior averaged over 40 test points):
+- `zero`: the new token starts at 0.
+- `oracle_new`: the new token starts at *its own converged state*. No belief start can beat this, since the belief
+  does not know y_z.
+- `oracle_old`: the old tokens start converged and the new one at 0.
+
+| d, n | shift | start | k=0 | k=1 | k=2 | k=4 | k=8 |
+|---|---|---|---|---|---|---|---|
+| 1, 5 | 0.094 | zero | 2.20 | 0.129 | 0.089 | 0.019 | 0.0026 |
+| 1, 5 | | oracle_new | 0.10 | 0.082 | 0.034 | 0.007 | 0.0007 |
+| 3, 5 | 0.186 | zero | 1.34 | 0.070 | 0.036 | 0.014 | 0.0025 |
+| 3, 5 | | oracle_new | 0.06 | 0.045 | 0.023 | 0.007 | 0.0018 |
+| 3, 50 | 0.006 | zero | 1.40 | 0.014 | 0.007 | 0.002 | 0.0005 |
+| 3, 50 | | oracle_new | 0.03 | 0.018 | 0.010 | 0.002 | 0.0003 |
+
+`oracle_old` ≈ `zero` throughout.
+
+Reading:
+- The large error at k = 0 is entirely the uninformative new token: LN(0) is a constant token.
+- One loop removes it. The "identify what we believed" cost the user asked about is real, but it is about one loop,
+  essentially the cross-attention the decoder already did at query time.
+- After that, even a perfect start saves about one loop at small n (KL roughly halved at k = 2–4) and nothing at
+  n = 50.
+- The remaining loops propagate the new evidence through the context. No per-token start can skip that work. It
+  scales with the shift, as the surprise analysis found.
+
+**Verdict.** The idea is sound and costs nothing (code ready, zero-initialised), but the compute gain is bounded at
+about one loop. It has two other uses: the k = 0 state is a sensible prediction (the old belief), not garbage, which
+helps anytime use; and it enables the innovation framing. It enters the Phase-2 ablation as `append` (zero) vs
+`belief` vs `twoway`, as a low-priority arm. The bound was measured on a model trained with zero starts; a model
+trained with belief starts has the same map class, so the bound should transfer, but this is not verified.
+
+### Merging, and where a stateful Bayesian update beats re-running a PFN
+
+With the raw data at hand and n ≤ 100, one PFN forward on D₁ ∪ D₂ answers any single merged query, so merging needs
+no state. A stateful, coherent update offers what a single forward pass cannot:
+1. **Consistency across conditioning sets (A).** Separate PFN calls on D, D ∪ {z₁} and D ∪ {z₁, z₂} are separate
+   approximations with no guarantee they belong to one joint model. Anything that chains them depends on it:
+   fantasies, lookahead trees, predictive resampling, posteriors over x*.
+2. **A statement about its own error (B).** A forward pass has none.
+3. **Beyond the context window:** streams past n = 100, which only a fixed-size state solves (C). The per-point memory
+   does not.
+4. **Sharing a belief without the data:** weak with per-point tokens, which nearly encode the data.
+
+At n ≤ 100, items 1 and 2 are the reasons to pursue this.

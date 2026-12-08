@@ -16,7 +16,7 @@ surrogate:
   k_eval: 32
   init_std: 1.0
   n_loop_layers: 1
-  fold_mode: append      # how new points enter in fold-ins: append | marker | twoway (Phase 2)
+  fold_mode: append      # how new points enter in fold-ins: append | belief | twoway (Phase 2)
 task:
   trainer_cls: pfn_repro.experimental.foldin.FoldinTrainer
   trainer:

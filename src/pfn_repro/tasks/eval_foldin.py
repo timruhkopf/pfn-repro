@@ -252,7 +252,7 @@ def e1_warm(name, m: FixedPointPFN, sets, n_olds, k_trace, k_max, keep_ks=None, 
             h_t, _ = m.solve(e, m.init_state(e), k_max)
             target = m.decode(m.memory(h_t), xt, nf)
             shift = bar_kl(target, m.decode(m.memory(h_old), xt, nf)).mean(-1).cpu().numpy()
-            starts = {"warm": m.fold_init(h_old, e[:, -1:]), "cold": m.init_state(e)}
+            starts = {"warm": m.fold_init(h_old, e[:, -1:], x[:, n_old : n_old + 1], nf), "cold": m.init_state(e)}
             for start, h in starts.items():
                 res = torch.full((len(x),), float("nan"), device=e.device)
                 hit = {tol: np.full(len(x), np.inf) for tol in tols}
@@ -317,11 +317,11 @@ def e1_seq(name, m: FixedPointPFN, sets, k_warms, ts, k_max, seed):
         for k_w in k_warms:
             ref = {}
             for oname, perm in orders.items():
-                e = e_all[:, perm.to(e_all.device)]
+                e, xp = e_all[:, perm.to(e_all.device)], x[:, perm.to(x.device)]
                 h, _ = m.solve(e[:, :1], m.init_state(e[:, :1]), k_max)
                 t_last = 20 if oname == "B20" else n_max
                 for t in range(2, t_last + 1):
-                    h, _ = m.fold_in(h, e[:, :t], t - 1, k_w)
+                    h, _ = m.fold_in(h, e[:, :t], t - 1, k_w, x_new=xp[:, t - 1 : t], n_features=nf)
                     if t not in ts:
                         continue
                     logits = m.decode(m.memory(h), xt, nf)

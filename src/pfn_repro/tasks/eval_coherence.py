@@ -144,7 +144,7 @@ class Surrogate:
         if not self.fixed:
             return None
         e = self.m.inject(torch.cat([x, x_new], 1), torch.cat([y, y_new], 1), nf)
-        h2, _ = self.m.fold_in(h, e, x.shape[1], self.fold_k)
+        h2, _ = self.m.fold_in(h, e, x.shape[1], self.fold_k, x_new=x_new, n_features=nf)
         return h2
 
 

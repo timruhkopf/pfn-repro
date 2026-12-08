@@ -142,7 +142,7 @@ class FixedPointPFN(nn.Module):
         fold_mode: str = "append",
     ) -> None:
         super().__init__()
-        if fold_mode not in ("append", "marker", "twoway"):
+        if fold_mode not in ("append", "belief", "twoway"):
             raise ValueError(fold_mode)
         self.fold_mode = fold_mode
         self.max_x_dim, self.alpha, self.k_eval, self.init_std = max_x_dim, alpha, k_eval, init_std
@@ -159,11 +159,16 @@ class FixedPointPFN(nn.Module):
         self.mem_ln = nn.LayerNorm(d_model)
         # How new points enter a converged memory (fold_in / fold_step; Phase 2 of the follow-up plan):
         # append: new tokens start at state 0, then the cold map f loops over all tokens (pilot);
-        # marker: as append, but new tokens start at a learned state (the fixed point is unchanged);
+        # belief: as append, but a new token starts from the model's current belief at its location: the decoder's
+        #   final hidden state at x_new under the old memory (the state the bar head reads; cached from the query in
+        #   a sequential process, else one decoder pass), mapped by a zero-initialised linear map (so the mode
+        #   starts out identical to append). Same map f, hence the same fixed point: only the path changes;
         # twoway: new tokens read [context; new] by cross-attention, then the context reads the new tokens: O(n k)
         #   per loop instead of O(n^2), but the fixed point of a different map (consistency must be learned).
-        if fold_mode == "marker":
-            self.new_state = nn.Parameter(torch.zeros(d_model))
+        if fold_mode == "belief":
+            self.belief_proj = nn.Linear(d_model, d_model)
+            nn.init.zeros_(self.belief_proj.weight)
+            nn.init.zeros_(self.belief_proj.bias)
         if fold_mode == "twoway":
             self.fold_z, self.fold_c = PFNBlock(d_model, n_heads, d_ff), PFNBlock(d_model, n_heads, d_ff)
             self.fold_ln_z, self.fold_ln_c = nn.LayerNorm(d_model), nn.LayerNorm(d_model)
@@ -207,10 +212,15 @@ class FixedPointPFN(nn.Module):
         return self._iterate(lambda h: self.step(h, e), e, h0, K, grad_last, trace)
 
     # --- fold-in -------------------------------------------------------------------------------------
-    def fold_init(self, h_old: torch.Tensor, e_new: torch.Tensor) -> torch.Tensor:
-        """The start state of a fold-in: the old memory's states plus the new tokens' start states."""
-        if self.fold_mode == "marker":
-            start = self.new_state.to(e_new.dtype).expand_as(e_new)
+    def fold_init(self, h_old: torch.Tensor, e_new: torch.Tensor, x_new=None, n_features=None) -> torch.Tensor:
+        """The start state of a fold-in: the old memory's states plus the new tokens' start states.
+        belief mode needs x_new (the new points' locations); the belief is treated as a cached input (no gradient)."""
+        if self.fold_mode == "belief":
+            if x_new is None:
+                raise ValueError("fold_mode='belief' needs x_new")
+            with torch.no_grad():
+                b = self.decode_hidden(self.memory(h_old), x_new, n_features)
+            start = self.belief_proj(b.to(e_new.dtype))
         else:
             start = torch.zeros_like(e_new)
         return torch.cat([h_old, start], 1)
@@ -227,9 +237,20 @@ class FixedPointPFN(nn.Module):
         res = (fh - h).flatten(1).norm(dim=1) / fh.flatten(1).norm(dim=1).clamp_min(1e-8)
         return (1 - self.alpha) * h + self.alpha * fh, res
 
-    def fold_in(self, h_old, e, n_old: int, K: int, grad_last: int | None = None, trace: bool = False):
-        """Fold the tokens e[:, n_old:] into the memory states h_old of e[:, :n_old] with K loops."""
-        h0 = self.fold_init(h_old, e[:, n_old:])
+    def fold_in(
+        self,
+        h_old,
+        e,
+        n_old: int,
+        K: int,
+        grad_last: int | None = None,
+        trace: bool = False,
+        x_new=None,
+        n_features=None,
+    ):
+        """Fold the tokens e[:, n_old:] into the memory states h_old of e[:, :n_old] with K loops (x_new: the new
+        points' locations, needed by fold_mode='belief')."""
+        h0 = self.fold_init(h_old, e[:, n_old:], x_new, n_features)
         return self._iterate(lambda h: self.fold_step(h, e, n_old), e, h0, K, grad_last, trace)
 
     @staticmethod
@@ -249,11 +270,15 @@ class FixedPointPFN(nn.Module):
         return self.mem_ln(h)
 
     # --- decoder -------------------------------------------------------------------------------------
-    def decode(self, mem: torch.Tensor, x_test, n_features=None) -> torch.Tensor:
+    def decode_hidden(self, mem: torch.Tensor, x_test, n_features=None) -> torch.Tensor:
+        """The decoder's final hidden state at x_test (what the bar head reads): the belief at x_test."""
         q = self.test_x_embed(_features(x_test, self.max_x_dim, n_features)) + self.test_placeholder
         for block in self.dec_blocks:
             q = _cross_half(block, q, mem)
-        return self.out_head(self.out_ln(q))
+        return self.out_ln(q)
+
+    def decode(self, mem: torch.Tensor, x_test, n_features=None) -> torch.Tensor:
+        return self.out_head(self.decode_hidden(mem, x_test, n_features))
 
     def forward(self, x_train, y_train, x_test, n_features=None, K: int | None = None) -> torch.Tensor:
         """A cold solve from zero with K (default k_eval) loops, then the decoder."""
@@ -300,7 +325,7 @@ def update_logits(model, batch: dict, x_q: torch.Tensor, y_new: torch.Tensor, h_
         if h_old is None:
             raise ValueError("FixedPointPFN updates need the memory states of D")
         e = model.inject(torch.cat([rep(x), xq], 1), torch.cat([rep(y), yq], 1), rep(nf))
-        h, _ = model.fold_in(rep(h_old), e, x.shape[1], K, grad_last=grad_last)
+        h, _ = model.fold_in(rep(h_old), e, x.shape[1], K, grad_last=grad_last, x_new=xq, n_features=rep(nf))
         logits = model.decode(model.memory(h), rep(xt), rep(nf))
     else:
         logits = model(torch.cat([rep(x), xq], 1), torch.cat([rep(y), yq], 1), rep(xt), n_features=rep(nf))
@@ -381,7 +406,9 @@ class FoldinTrainer(MartingaleMixin, PFNTrainer):
             with torch.no_grad():
                 h_old, _ = m.solve(e_old, self._init(m, e_old), self._randint(*self.k_cold))
             k_w = self._randint(*self.k_warm)
-            h_w, res_w = m.fold_in(h_old, e, n - k_new, k_w, grad_last=self.bptt)
+            h_w, res_w = m.fold_in(
+                h_old, e, n - k_new, k_w, grad_last=self.bptt, x_new=x[:, n - k_new :], n_features=nf
+            )
             logits = m.decode(m.memory(h_w), xt, nf)
             kl = bar_kl(logits_cold.detach(), logits).mean()
             aux.update(res_warm=res_w.float().mean().detach(), K_warm=torch.tensor(float(k_w)))

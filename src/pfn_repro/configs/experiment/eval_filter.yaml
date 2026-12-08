@@ -1,7 +1,7 @@
 # @package _global_
 # The fixed-point PFN as a Bayesian filter (#9 follow-up Phase 3; notebook 10): several points at once, loop
 # budgets from surprise, the misspecification monitor. Checkpoints set at launch:
-#   task.checkpoints='{loopL: ..., append: ..., marker: ..., twoway: ...}'
+#   task.checkpoints='{loopL: ..., append: ..., belief: ..., twoway: ...}'
 defaults:
   - /prior: rff_gp
   - override /task: eval_filter
