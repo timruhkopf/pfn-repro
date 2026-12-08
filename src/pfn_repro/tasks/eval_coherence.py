@@ -402,6 +402,8 @@ def eval_coherence(cfg: DictConfig, run: Run) -> float:
     torch.backends.cudnn.allow_tf32 = False
     prior_cfg = to_dict(cfg.prior)
     runs_root = Path(cfg.paths.runs)
+    if not t.checkpoints:
+        raise ValueError("eval_coherence needs task.checkpoints='{name: path relative to the runs root, ...}'")
     surr, records = {}, []
     for name, rel in t.checkpoints.items():
         m, ck = load_model(runs_root / rel, dev)

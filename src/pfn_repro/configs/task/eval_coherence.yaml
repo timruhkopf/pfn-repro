@@ -1,8 +1,8 @@
 # Coherence (A) and self-certification (B) eval (#9; tasks/eval_coherence.py; notebook 09).
 name: eval_coherence
 device: auto
-checkpoints: {}          # name -> checkpoint path relative to paths.runs
-seed_partner: {}         # name -> name of an independently trained twin (ensemble-certificate baseline)
+checkpoints: null        # name -> checkpoint path relative to paths.runs
+seed_partner: null       # name -> name of an independently trained twin (ensemble-certificate baseline)
 dims: [1, 2, 4]
 n_functions: 128
 n_max: 100
