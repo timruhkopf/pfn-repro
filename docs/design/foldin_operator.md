@@ -635,3 +635,42 @@ no state. A stateful, coherent update offers what a single forward pass cannot:
 4. **Sharing a belief without the data:** weak with per-point tokens, which nearly encode the data.
 
 At n ≤ 100, items 1 and 2 are the reasons to pursue this.
+
+### Corrections and limits of predictive resampling (2026-12-08, evening)
+
+- **No inherent advantage of the fixed-point model for resampling.**
+  - A standard PFN does predictive resampling by re-running with the imputed points appended. Our model does it by
+    folding them in.
+  - Both are permutation-invariant over the context. Both answers are only as good as their coherence, and the
+    martingale loss applies to both.
+  - What the operator could add is a certificate (B) and possibly cheaper steps. It does not add better samples.
+  - An earlier sentence above ("the operator's distinct offers: an explicit update step the loss acts on") is weak:
+    the PFN's re-run is an equally explicit update.
+- **Difference from arXiv 2505.11325.**
+  - They call TabPFN once at a fixed x₀. They then iterate a 1-D copula update on y at that x₀ only, which gives the
+    uncertainty of E[y | x₀] or of a quantile at x₀.
+  - Nothing couples different x, so it cannot give the argmin or any other functional of the whole function.
+  - In our noise-free setting, the predictive at x₀ already *is* the posterior of f(x₀), so their quantity gives
+    nothing new here.
+  - We need joint samples across x. Only an update that conditions on imputed points at other locations, the
+    network's own, can give them.
+- **Cost and dimension.**
+  - Grid resampling needs G sequential updates per chain. Chains run in parallel as a batch. A re-run step costs
+    O(L·(n + t)²), so a chain costs roughly O(L·G³) for G ≫ n.
+  - At our model size (d_model 128, 6 layers, contexts ≤ 100) this is well under a second per BO step. Compute is not
+    the constraint.
+  - The constraint is the validity range: context n + G ≤ 100. That limits the grid to 50–90 points: fine in d = 1–2,
+    coarse in d = 3, useless in d ≥ 4 (7 points per axis in d = 4 is 2401).
+  - Workarounds:
+    - **Truncate:** impute T < G points, then take the argmin of the final predictive mean on a dense grid. This is
+      the standard stop-at-N martingale-posterior approximation, and it underestimates the spread.
+    - **Candidates:** impute only at a small candidate set chosen by the acquisition.
+- **Usefulness, honestly.**
+  - Each chain is one joint function sample, so its argmin is a Thompson-sampling draw. That gives a PFN-native
+    Thompson sampler and the posterior over x* and f* used by entropy-search acquisitions, all from one model,
+    consistent with its predictive, and with no extra training per functional.
+  - Amortized x* models, such as this project's x* heads, are cheaper and have no context limit. They are the
+    baseline to beat in d ≥ 3.
+  - The robustly useful part of A is the *measurement*: the one-step martingale gap and the EPIG bias. They decide
+    whether fantasy-based acquisitions on PFNs (knowledge gradient, batch fantasies, EPIG) can be trusted, at any d.
+  - x* by resampling is secondary: a d ≤ 2 demonstration and a consistency check against direct x* models.
