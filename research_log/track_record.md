@@ -138,7 +138,7 @@ more machinery than fits one night and are out of scope. Allowed launches: scrat
     one shared block?
   - E2 and E3 were not started (out of scope for the night).
 
-### 2026-12-08 10:20 — Mandate 2: loop encoder alone, capacity, zero-shot fold-in (notebook 08)
+### 2026-12-08 09:50 — Mandate 2: loop encoder alone, capacity, zero-shot fold-in (notebook 08)
 
 - From the user (2026-12-08):
   - evaluate the loop encoder + cross-attention decoder alone, in NLL and KL to the PFN, before any fold-in
