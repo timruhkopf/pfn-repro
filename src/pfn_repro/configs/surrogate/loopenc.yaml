@@ -16,10 +16,14 @@ surrogate:
   k_eval: 32
   init_std: 1.0
   n_loop_layers: 1
+  fold_mode: append      # how new points enter in fold-ins: append | marker | twoway (Phase 2)
 task:
   trainer_cls: pfn_repro.experimental.foldin.FoldinTrainer
   trainer:
-    fold_in: false
+    fold_in: false         # true: also warm fold-ins + KL(cold || warm) (Phase 2 fine-tuning)
     k_cold: [16, 48]
+    k_warm: [1, 8]
+    max_new: 4
+    lam_kl: 1.0
     bptt: 5
     p_random_init: 0.5

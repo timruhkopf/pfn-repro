@@ -107,7 +107,7 @@ class RefLogits:
 
     @torch.no_grad()
     def __call__(self, d: int, n: int) -> torch.Tensor:
-        if self._key != (d, n):
+        if self._key != (d, n) or self._logits is None:
             (x, y, xt, _), nf = self.sets[d]
             self._key, self._logits = (d, n), self.model(x[:, :n], y[:, :n], xt, n_features=nf)
         return self._logits
@@ -252,13 +252,13 @@ def e1_warm(name, m: FixedPointPFN, sets, n_olds, k_trace, k_max, keep_ks=None, 
             h_t, _ = m.solve(e, m.init_state(e), k_max)
             target = m.decode(m.memory(h_t), xt, nf)
             shift = bar_kl(target, m.decode(m.memory(h_old), xt, nf)).mean(-1).cpu().numpy()
-            starts = {"warm": torch.cat([h_old, torch.zeros_like(e[:, -1:])], 1), "cold": m.init_state(e)}
+            starts = {"warm": m.fold_init(h_old, e[:, -1:]), "cold": m.init_state(e)}
             for start, h in starts.items():
                 res = torch.full((len(x),), float("nan"), device=e.device)
                 hit = {tol: np.full(len(x), np.inf) for tol in tols}
                 for k in range(0, k_trace + 1):
                     if k > 0:
-                        h, res = m.step(h, e)
+                        h, res = m.fold_step(h, e, n_old) if start == "warm" else m.step(h, e)
                         r = res.cpu().numpy()
                         for tol in tols:
                             hit[tol] = np.where(np.isinf(hit[tol]) & (r < tol), k, hit[tol])
@@ -321,7 +321,7 @@ def e1_seq(name, m: FixedPointPFN, sets, k_warms, ts, k_max, seed):
                 h, _ = m.solve(e[:, :1], m.init_state(e[:, :1]), k_max)
                 t_last = 20 if oname == "B20" else n_max
                 for t in range(2, t_last + 1):
-                    h, _ = m.solve(e[:, :t], torch.cat([h, torch.zeros_like(e[:, t - 1 : t])], 1), k_w)
+                    h, _ = m.fold_in(h, e[:, :t], t - 1, k_w)
                     if t not in ts:
                         continue
                     logits = m.decode(m.memory(h), xt, nf)

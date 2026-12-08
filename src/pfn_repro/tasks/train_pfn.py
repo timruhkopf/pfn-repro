@@ -41,6 +41,13 @@ def train_pfn(cfg: DictConfig, run: Run) -> float:
     model_config = {k: v for k, v in to_dict(cfg.surrogate).items() if k != "_target_"}
     model_config["max_x_dim"] = prior.d
     run.log_summary(n_params=sum(p.numel() for p in model.parameters()))
+    if t.get("init_from"):  # fine-tune: start from another run's weights (path relative to the runs root)
+        src = Path(cfg.paths.runs) / t.init_from
+        state = torch.load(src, map_location=dev, weights_only=False)["model_state"]
+        missing, unexpected = model.load_state_dict(state, strict=False)
+        if unexpected:
+            raise ValueError(f"init_from {src}: unexpected keys {unexpected}")
+        print(f"init_from {src}: new (freshly initialised) parameters: {missing}", flush=True)
 
     ckpt = Path(run.dir) / "checkpoint.pt"
     trainer_cls = hydra.utils.get_class(t.trainer_cls) if t.get("trainer_cls") else PFNTrainer

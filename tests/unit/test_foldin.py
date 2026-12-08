@@ -111,3 +111,49 @@ def test_loop_layers_and_cold_only_training() -> None:
     assert all("foldin/kl" not in mt and "foldin/nll_warm" not in mt and "foldin/res_cold" in mt for mt in logs)
     # cold-only: the logged train loss is the cold NLL
     assert all(abs(mt["nll/train"] - mt["foldin/nll_cold"]) < 1e-4 for mt in logs)
+
+
+def test_fold_modes() -> None:
+    torch.manual_seed(0)
+    kw = dict(max_x_dim=3, d_model=16, n_heads=2, d_ff=32, n_bins=16, n_dec_layers=1)
+    x, y, xt, nf = _data(n=7)
+    for mode in ("append", "marker", "twoway"):
+        m = FixedPointPFN(**kw, fold_mode=mode).eval()
+        if mode == "marker":
+            with torch.no_grad():
+                m.new_state.normal_()
+        e = m.inject(x, y, nf)
+        h_old, _ = m.solve(e[:, :5], m.init_state(e[:, :5]), 200)
+        h, _ = m.fold_in(h_old, e, 5, 200)
+        assert h.shape == e.shape and torch.isfinite(h).all()
+        if mode == "append":  # the pilot's fold-in, exactly
+            ref, _ = m.solve(e, torch.cat([h_old, torch.zeros_like(e[:, 5:])], 1), 200)
+            torch.testing.assert_close(h, ref)
+        if mode in ("append", "marker"):  # same map, unique fixed point: the cold solve of all 7
+            cold, _ = m.solve(e, m.init_state(e), 400)
+            torch.testing.assert_close(h, cold, atol=1e-4, rtol=1e-4)
+        if mode == "twoway":  # invariant to the order of the old context
+            p = torch.randperm(5)
+            h2, _ = m.fold_in(h_old[:, p], torch.cat([e[:, :5][:, p], e[:, 5:]], 1), 5, 200)
+            torch.testing.assert_close(
+                m.decode(m.memory(h), xt, nf), m.decode(m.memory(h2), xt, nf), atol=1e-4, rtol=1e-4
+            )
+        prior = build_prior("rff_gp", batch_size=4, x_dim=2, seed=0, n_rff=64)
+        mt = FixedPointPFN(max_x_dim=2, d_model=16, n_heads=2, d_ff=32, n_bins=16, n_dec_layers=1, fold_mode=mode)
+        logs = []
+        FoldinTrainer(
+            prior=prior,
+            model=mt,
+            seed=0,
+            n_steps=3,
+            min_train=2,
+            max_train=6,
+            n_test=8,
+            warmup_steps=1,
+            log_every=1,
+            on_log=lambda s, d, logs=logs: logs.append(d),
+            k_cold=(2, 4),
+            k_warm=(1, 2),
+            bptt=2,
+        ).run()
+        assert all(torch.isfinite(torch.tensor(d["nll/train"])) for d in logs)

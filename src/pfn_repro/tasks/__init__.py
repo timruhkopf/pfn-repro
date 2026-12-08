@@ -6,6 +6,7 @@ from omegaconf import DictConfig
 
 from ..tracking.sink import Run
 from .eval_alpha import eval_alpha
+from .eval_filter import eval_filter
 from .eval_foldin import eval_foldin
 from .eval_pfn import eval_pfn
 from .toy_regression import toy_regression
@@ -21,4 +22,5 @@ TASKS: dict[str, Pipeline] = {
     "eval_pfn": eval_pfn,
     "eval_alpha": eval_alpha,
     "eval_foldin": eval_foldin,  # fold-in E0/E1 (#9)
+    "eval_filter": eval_filter,  # fold-in follow-up Phase 3 (#9)
 }

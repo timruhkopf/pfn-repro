@@ -139,8 +139,12 @@ class FixedPointPFN(nn.Module):
         k_eval: int = 32,
         init_std: float = 1.0,
         n_loop_layers: int = 1,
+        fold_mode: str = "append",
     ) -> None:
         super().__init__()
+        if fold_mode not in ("append", "marker", "twoway"):
+            raise ValueError(fold_mode)
+        self.fold_mode = fold_mode
         self.max_x_dim, self.alpha, self.k_eval, self.init_std = max_x_dim, alpha, k_eval, init_std
         self.train_embed = nn.Linear(max_x_dim + 1, d_model)
         self.prelude = nn.Sequential(
@@ -153,6 +157,16 @@ class FixedPointPFN(nn.Module):
             [LoopBlock(d_model, n_heads, d_ff, spectral_qk) for _ in range(n_loop_layers - 1)]
         )
         self.mem_ln = nn.LayerNorm(d_model)
+        # How new points enter a converged memory (fold_in / fold_step; Phase 2 of the follow-up plan):
+        # append: new tokens start at state 0, then the cold map f loops over all tokens (pilot);
+        # marker: as append, but new tokens start at a learned state (the fixed point is unchanged);
+        # twoway: new tokens read [context; new] by cross-attention, then the context reads the new tokens: O(n k)
+        #   per loop instead of O(n^2), but the fixed point of a different map (consistency must be learned).
+        if fold_mode == "marker":
+            self.new_state = nn.Parameter(torch.zeros(d_model))
+        if fold_mode == "twoway":
+            self.fold_z, self.fold_c = PFNBlock(d_model, n_heads, d_ff), PFNBlock(d_model, n_heads, d_ff)
+            self.fold_ln_z, self.fold_ln_c = nn.LayerNorm(d_model), nn.LayerNorm(d_model)
         self.test_x_embed = nn.Linear(max_x_dim, d_model)
         self.test_placeholder = nn.Parameter(torch.zeros(d_model))
         self.dec_blocks = nn.ModuleList([PFNBlock(d_model, n_heads, d_ff) for _ in range(n_dec_layers)])
@@ -190,13 +204,43 @@ class FixedPointPFN(nn.Module):
     def solve(self, e, h0, K: int, grad_last: int | None = None, trace: bool = False):
         """K loops from h0. grad_last: backpropagate only through the last `grad_last` loops (truncated BPTT).
         -> (h, residual of the last loop [B]) or, with trace, (h, residuals [K, B])."""
+        return self._iterate(lambda h: self.step(h, e), e, h0, K, grad_last, trace)
+
+    # --- fold-in -------------------------------------------------------------------------------------
+    def fold_init(self, h_old: torch.Tensor, e_new: torch.Tensor) -> torch.Tensor:
+        """The start state of a fold-in: the old memory's states plus the new tokens' start states."""
+        if self.fold_mode == "marker":
+            start = self.new_state.to(e_new.dtype).expand_as(e_new)
+        else:
+            start = torch.zeros_like(e_new)
+        return torch.cat([h_old, start], 1)
+
+    def fold_step(self, h: torch.Tensor, e: torch.Tensor, n_old: int) -> tuple[torch.Tensor, torch.Tensor]:
+        """One fold-in loop on [old; new] states (the first n_old tokens are the old context)."""
+        if self.fold_mode != "twoway":
+            return self.step(h, e)
+        hc, hz = h[:, :n_old], h[:, n_old:]
+        qz = hz + e[:, n_old:]
+        uz = self.fold_ln_z(_cross_half(self.fold_z, qz, torch.cat([hc, qz], 1)))
+        uc = self.fold_ln_c(_cross_half(self.fold_c, hc, uz))
+        fh = torch.cat([uc, uz], 1)
+        res = (fh - h).flatten(1).norm(dim=1) / fh.flatten(1).norm(dim=1).clamp_min(1e-8)
+        return (1 - self.alpha) * h + self.alpha * fh, res
+
+    def fold_in(self, h_old, e, n_old: int, K: int, grad_last: int | None = None, trace: bool = False):
+        """Fold the tokens e[:, n_old:] into the memory states h_old of e[:, :n_old] with K loops."""
+        h0 = self.fold_init(h_old, e[:, n_old:])
+        return self._iterate(lambda h: self.fold_step(h, e, n_old), e, h0, K, grad_last, trace)
+
+    @staticmethod
+    def _iterate(step, e, h0, K: int, grad_last: int | None, trace: bool):
         h, res, hist = h0, e.new_full((e.shape[0],), float("nan")), []
         for k in range(K):
             if grad_last is not None and k < K - grad_last:
                 with torch.no_grad():
-                    h, res = self.step(h, e)
+                    h, res = step(h)
             else:
-                h, res = self.step(h, e)
+                h, res = step(h)
             if trace:
                 hist.append(res.detach())
         return (h, torch.stack(hist)) if trace else (h, res)
@@ -268,8 +312,7 @@ class FoldinTrainer(PFNTrainer):
             with torch.no_grad():
                 h_old, _ = m.solve(e_old, self._init(m, e_old), self._randint(*self.k_cold))
             k_w = self._randint(*self.k_warm)
-            h0 = torch.cat([h_old, torch.zeros_like(e[:, n - k_new :])], dim=1)
-            h_w, res_w = m.solve(e, h0, k_w, grad_last=self.bptt)
+            h_w, res_w = m.fold_in(h_old, e, n - k_new, k_w, grad_last=self.bptt)
             logits = m.decode(m.memory(h_w), xt, nf)
             kl = bar_kl(logits_cold.detach(), logits).mean()
             aux.update(res_warm=res_w.float().mean().detach(), K_warm=torch.tensor(float(k_w)))

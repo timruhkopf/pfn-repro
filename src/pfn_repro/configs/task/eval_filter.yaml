@@ -1,0 +1,33 @@
+# The fixed-point PFN as a Bayesian filter (tasks/eval_filter.py, #9 follow-up Phase 3, notebook 10).
+name: eval_filter
+device: auto
+checkpoints: null        # name -> FixedPointPFN checkpoint path relative to the runs root
+dims: [1, 2, 3, 4]
+n_max: 100
+n_functions: 256
+n_test: 200
+data_seed: 666_000       # + d: the same held-out sets as eval_foldin
+k_max: 64                # loop cap; "converged" solves
+gp_oracle_nugget: 1.0e-4
+batch:                   # (a) several points at once
+  n_olds: [19, 49, 91]
+  k_news: [1, 2, 4, 8]
+  loops: [1, 2, 4, 8, 16, 32]
+budget:                  # (b) loop budgets along one-at-a-time chains
+  fixed: [1, 2, 4, 8, 16]
+  tols: [3.0e-2, 1.0e-2, 3.0e-3, 1.0e-3]
+  fit_tol: 1.0e-2        # the surprise budget is fit to the loops this residual stop needed
+  k_cap: 64
+  ts: [10, 20, 50, 100]
+monitor:                 # (c) misspecification monitor
+  sources: [in_prior, noise, short_ls, changepoint]
+  designs: [random, greedy]
+  n_functions: 128
+  T: 100
+  seed: 777_000          # + d
+  tol: 1.0e-3            # residual stop of the monitor's fold-ins (near-converged beliefs), cap k_max
+  noise_rel: 0.1         # noise std relative to the outputscale (on the raw scale), the prior is noise-free
+  short_ls_range: [0.002, 0.008]   # the prior's lengthscales are U(0.01, 5)
+  t_change: 50
+  n_candidates: 64       # greedy design: lowest predicted mean among uniform candidates
+  n_random_start: 5
