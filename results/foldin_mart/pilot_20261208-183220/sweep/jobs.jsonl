@@ -1,0 +1,1 @@
+{"member": 0, "overrides": ["experiment=foldin_mart", "task.init_from=foldin/pilot_20261207-194224/0/checkpoint.pt", "surrogate.n_layers=6", "task.trainer.lam_mart=1000", "task.trainer.deadline=2026-12-09T08:00", "seed=0"]}

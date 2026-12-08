@@ -1,0 +1,1 @@
+{"member": 0, "overrides": ["experiment=eval_coherence", "task.checkpoints={pfn: foldin/pilot_20261207-194224/0/checkpoint.pt, pfn_mart0: foldin_mart/pilot_20261208-183218/0/checkpoint.pt, pfn_mart1000: foldin_mart/pilot_20261208-183220/0/checkpoint.pt, pfn_mart10000: foldin_mart/pilot_20261208-183223/0/checkpoint.pt}", "task.seed_partner={}"]}

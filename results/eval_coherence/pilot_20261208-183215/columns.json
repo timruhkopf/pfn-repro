@@ -1,0 +1,1 @@
+{"params": [], "metrics": ["gap__encdec_untied/cramer_n5", "gap__fixedpoint/cramer_n5", "gap__gp_oracle/cramer_n5", "gap__loop1/cramer_n5", "gap__loop1_short/cramer_n5", "gap__loop2/cramer_n5", "gap__loop3/cramer_n5", "gap__pfn/cramer_n5", "gap__pfn_s1/cramer_n5"]}

@@ -1,0 +1,22 @@
+# @package _global_
+# Martingale-loss fine-tunes (#9, design notes "Assessment after the pilot", Phase 4; notebook 09).
+# From a trained checkpoint (task.init_from, set at launch), fine-tune with NLL + lam_mart * L_mart, where L_mart is the
+# unbiased split-half Cramer distance between p(.|D, X*) and the average of the update predictives
+# p(.|D + (x_q, y_m), X*), y_m ~ p(.|D, x_q) (experimental/foldin.py::MartingaleMixin). lam_mart=0 is the control
+# (same steps, same data stream). The update is a re-run with the point appended (PFN: MartingaleTrainer) or a
+# fold-in into the cold memory (FixedPointPFN: FoldinTrainer, add surrogate=loopenc and its depth overrides).
+defaults:
+  - foldin
+  - _self_
+task:
+  trainer_cls: pfn_repro.experimental.foldin.MartingaleTrainer
+  trainer:
+    n_steps: 20000
+    lr: 1.0e-4
+    warmup_steps: 500
+    save_every: 5000
+    lam_mart: 0.0
+    mart_batch: 16       # functions of the batch that get the martingale term
+    mart_half: 4         # samples per half (2 * mart_half updates per function)
+  validation:
+    every_n_steps: 2500

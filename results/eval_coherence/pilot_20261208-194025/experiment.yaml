@@ -1,0 +1,10 @@
+# @package _global_
+# Coherence and certificate eval of the pilot / Phase-1 / Phase-4 checkpoints (#9, notebook 09).
+defaults:
+  - /prior: rff_gp
+  - override /task: eval_coherence
+seed: 0
+# task.checkpoints and task.seed_partner are set at launch (Hydra cannot add keys to a populated dict), e.g.
+#   task.checkpoints='{pfn: foldin/pilot_20261207-194224/0/checkpoint.pt, pfn_s1: foldin/pilot_20261207-194227/0/checkpoint.pt,
+#     encdec_untied: foldin/pilot_20261207-194232/0/checkpoint.pt, fixedpoint: foldin/pilot_20261207-194234/0/checkpoint.pt}'
+#   task.seed_partner='{pfn: pfn_s1, pfn_s1: pfn}'

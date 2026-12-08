@@ -1,0 +1,38 @@
+prior.lengthscale_range: '[0.01, 5.0]'
+prior.n_rff: 1024
+prior.name: rff_gp
+prior.outputscale_range: '[1.0, 2.0]'
+prior.y_scale: cdf
+seed: 0
+task.cert.k_cert: 128
+task.cert.ns: '[5, 20, 50]'
+task.checkpoints.pfn: foldin/pilot_20261207-194224/0/checkpoint.pt
+task.checkpoints.pfn_mart0: foldin_mart/pilot_20261208-183218/0/checkpoint.pt
+task.checkpoints.pfn_mart1000: foldin_mart/pilot_20261208-183220/0/checkpoint.pt
+task.checkpoints.pfn_mart10000: foldin_mart/pilot_20261208-183223/0/checkpoint.pt
+task.data_seed: 777000
+task.device: auto
+task.dims: '[1, 2, 4]'
+task.drift.C: 16
+task.drift.R: 64
+task.drift.n_functions: 32
+task.drift.n_test: 20
+task.drift.ns: '[5, 20]'
+task.drift.rs: '[1, 4, 16, 64]'
+task.fold_k: 32
+task.gap.half: 16
+task.gap.ns: '[1, 5, 20, 50]'
+task.gp_oracle_nugget: 1.0e-06
+task.k_eval: 64
+task.n_functions: 128
+task.n_max: 100
+task.n_test: 41
+task.name: eval_coherence
+task.short_ls_range: '[0.002, 0.008]'
+task.sources: '["in_prior", "short_ls"]'
+task.xstar.C: 64
+task.xstar.C_oracle: 2000
+task.xstar.G: 49
+task.xstar.dims: '[1, 2]'
+task.xstar.n_functions: 32
+task.xstar.ns: '[3, 10]'

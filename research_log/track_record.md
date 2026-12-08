@@ -224,3 +224,21 @@ notebook 08's choice of arm.
   - Relaunched at 18:31 (PID 2573418, `~/coherence_driver2.log`). Sanity ok. Running: EVAL1
     `eval_coherence/pilot_20261208-183215` and the foldin_mart sweeps `-183218` (λ=0), `-183220` (λ=1e3) and
     `-183223` (λ=1e4).
+
+## 2026-12-08 20:10 — Focus A + B results: coherent already, the martingale loss backfires, certificate fails
+
+- **Evals.**
+  - EVAL1 `eval_coherence/pilot_20261208-183215` and EVAL2 `-194025`.
+  - Fine-tunes `foldin_mart/pilot_20261208-1832{18,20,23}`.
+  - All DONE, snapshotted, notebooks 09/10 executed. Logs: eval-coherence §1, foldin-mart §1.
+- **A.** All models are COHERENT at n ∈ {1, 5}: the excess Cramer is ~2% of an update; the bar is 10%.
+  - The relative deficiency grows to ~20–26% at n ≥ 20.
+  - The EPIG bias excess (0.02–0.05 nats) is comparable to the MI at n ≥ 20.
+  - Drift is 2–3× the oracle's.
+  - x* is INFORMATIVE (+0.31 [+0.18, +0.44] over independent marginals) but far from the oracle (TV 0.35 vs 0.05).
+- **Martingale fine-tune (PFN): NO-GO.** Cramer +122% / +398% and NLL +0.09 / +1.15 nats at λ = 1e3 / 1e4.
+  - Likely cause: a semi-gradient with a moving target (not tested).
+  - The loop2 martingale arm was not launched.
+- **B. Certificate:** fixedpoint INCONCLUSIVE (loops, median Spearman 0.15), loop2 NO-GO (0.07), seed-ensemble JS
+  0.29. B is dropped in its current form.
+- GPU is idle since 19:42. `decide` for eval_loopenc, eval_coherence and foldin_mart is left to the user.

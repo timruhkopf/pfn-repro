@@ -1,0 +1,32 @@
+{
+ "id": "pilot_20261208-183223",
+ "experiment": "foldin_mart",
+ "stage": "pilot",
+ "kind": "grid",
+ "command": "just sweep detached pilot experiment=foldin_mart task.init_from=foldin/pilot_20261207-194224/0/checkpoint.pt surrogate.n_layers=6 task.trainer.lam_mart=10000 task.trainer.deadline=2026-12-09T08:00 seed=0",
+ "overrides": [
+  "experiment=foldin_mart",
+  "task.init_from=foldin/pilot_20261207-194224/0/checkpoint.pt",
+  "surrogate.n_layers=6",
+  "task.trainer.lam_mart=10000",
+  "task.trainer.deadline=2026-12-09T08:00",
+  "seed=0"
+ ],
+ "backend": "detached",
+ "commit": "4e80a57379f41817e815c24a490f26d0d5d45b4c",
+ "branch": "HEAD",
+ "tag": "sweep/foldin_mart/pilot_20261208-183223",
+ "allow_dirty": false,
+ "host": "ulysses",
+ "created": "2026-12-08T18:32:23",
+ "editable_dependencies": {},
+ "status_counts": {
+  "DONE": 1
+ },
+ "first_start": "2026-12-08T18:32:25",
+ "last_end": "2026-12-08T19:40:09",
+ "wall_h": 1.129,
+ "device_h": 0.0,
+ "snapshot_created": "2026-12-08T19:45:51",
+ "sweep_dir": "runs/foldin_mart/pilot_20261208-183223"
+}
