@@ -271,6 +271,14 @@ Not read in full: [Bai et al. 2019](https://doi.org/10.48550/arXiv.1909.01377); 
 
 Known-issues survey, read through automatic summaries of the full text: [Yang et al. 2023](https://doi.org/10.48550/arXiv.2311.12424), [Bansal et al. 2022](https://doi.org/10.48550/arXiv.2202.05826), [Anil et al. 2022](https://doi.org/10.48550/arXiv.2211.09961), [Geiping et al. 2025](https://doi.org/10.48550/arXiv.2502.05171) (training-failure passages read directly), [Banino et al. 2021](https://doi.org/10.48550/arXiv.2107.05407), [Saunshi et al. 2025](https://doi.org/10.48550/arXiv.2502.17416), [Zhu et al. 2025](https://doi.org/10.48550/arXiv.2510.25741), [Fan et al. 2024](https://doi.org/10.48550/arXiv.2409.15647), [Bai et al. 2021](https://doi.org/10.48550/arXiv.2106.14342), [Ramzi et al. 2023](https://doi.org/10.48550/arXiv.2305.15042), [Mathur et al. 2026](https://openreview.net/forum?id=IH0NcTKzaZ), [Sukthanker & Cameron 2026](https://doi.org/10.48550/arXiv.2610.42030).
 
+Added 2026-12-08, for the assessment section:
+- [Fong, Holmes & Walker 2021, martingale posteriors](https://doi.org/10.48550/arXiv.2103.15671): read through an automatic summary of the full text.
+- [Falck, Wang & Holmes 2024, ICL martingale diagnostics](https://doi.org/10.48550/arXiv.2406.00793): read through an automatic summary of the full text.
+- [arXiv 2505.11325, martingale posteriors for PFNs](https://doi.org/10.48550/arXiv.2505.11325): read in full through the method, the TabPFN martingale check and the simulation study.
+- [arXiv 2610.13764, PFN amortization error](https://doi.org/10.48550/arXiv.2610.13764): read through an automatic summary of the full text.
+- [Foster et al. 2021, DAD](https://doi.org/10.48550/arXiv.2103.02438): read through an automatic summary of the full text.
+- [Bickford Smith et al. 2023, EPIG](https://doi.org/10.48550/arXiv.2304.08151): read through an automatic summary of the full text.
+
 Abstract only: [Kim 2026](https://doi.org/10.48550/arXiv.2608.26556); [Zhang et al. 2026](https://doi.org/10.48550/arXiv.2607.20594).
 
 ## Follow-up plan after the pilot (2026-12-08)
@@ -328,3 +336,219 @@ All arms are compared on the same diagnostics:
 - the stopping rule "loop until the residual < tol" against a fixed K_warm, at equal mean loops;
 - Σ_t s(z_t) along chains, as the model's prequential evidence. It should be compared with the GP oracle's log
   marginal likelihood on the same data.
+
+## Assessment after the pilot: what is the fold-in operator for? (2026-12-08)
+
+This section supersedes the Phase 2 and Phase 3 plan above. Phase 2 (fold modes) is parked: its code is written and
+tested (commit fc39c58) but not run. The focus is now on A and B below.
+
+### Cost is not the argument
+
+A PFN produces the PPD for thousands of queries in milliseconds. At n ≤ 100, re-running it on D ∪ {z} is as cheap as
+a fold-in, and usually cheaper, since a fold-in costs K loops. Fantasies, chain-rule joints and one-step-ahead
+predictives can all be had by appending to the context. A causal PFN gives every one-step-ahead predictive in one
+pass. The fold-in memory is also not compressive: it holds one token per observation, like the PFN's context. So
+speed is not a reason to build this. What would be a reason is a property a one-shot predictive does not have by
+construction.
+
+### What "state 0" means
+
+Each token has two parts:
+- an injection e_i = MLP-embedding(x_i, y_i), fixed, which carries the data;
+- a loop state h_i, which the iteration updates.
+
+One loop computes h ← (1 − α)h + α·f(h, e), where f reads h + e. "State 0" means a new token's h starts at the zero
+vector: the token is not yet processed. Its data is present only through e_z.
+
+The memory the decoder reads is LN(h). LN(0) is the LayerNorm bias β, a constant token, identical for every new
+point and containing nothing about z. This is why the decoded warm-start state is far off before any loop: in the
+pilot, KL at k = 0 was 0.46–2.6. The decoder attends to an uninformative constant token it never saw in training.
+After one loop, h_z = α·f(0, e_z) already depends on z and the context.
+
+A cold solve starts *all* tokens at 0 (or noise). The learned "novelty marker" of the fold-mode ablation replaces
+that 0 with a learned vector. Because e is unchanged, so is the fixed point.
+
+### Four candidate benefits
+
+**A. Coherent updates, which take us beyond the PPD.** The central property is the *martingale property* of the
+one-step predictives:
+
+    E_{y ~ p(·|D, x)} [ p(· | D ∪ {(x, y)}) ] = p(· | D)      for every x.
+
+Averaged over the model's own fantasy outcome, an update must leave the current predictive unchanged. Exact Bayesian
+predictives satisfy this. When it holds, a sequence of predictives defines a Bayesian model (Doob, de Finetti).
+*Predictive resampling* then turns the predictive into a posterior over any functional of the unknown function:
+repeatedly sample y at new x, fold it in, continue until the function is pinned down, and read off x*, f*, an
+integral, or a level set. This is the martingale posterior of Fong, Holmes and Walker (arXiv 2103.15671).
+
+It matters for us for three reasons:
+1. Every fantasy-based acquisition uses p(· | D ∪ fantasy): knowledge gradient, batch fantasies, entropy search via
+   fantasies, and information-gain acquisitions.
+2. EPIG-style predictive information gain (arXiv 2304.08151) is the mutual information
+   E_y KL(p(·|D ∪ (x, y)) ‖ E_y p(·|D ∪ (x, y))). It equals the "expected belief shift" E_y KL(p(·|D ∪ (x, y)) ‖ p(·|D))
+   only if the martingale property holds. **A martingale-deficient surrogate biases fantasy-based information
+   acquisitions.**
+3. p(x* | D) by predictive resampling would give entropy-search acquisitions natively from one PFN, without a
+   separate alpha-PFN trained per acquisition.
+
+What is known:
+- LLM in-context learning violates the property (Falck, Wang & Holmes, arXiv 2406.00793, ICML 2024). They give
+  diagnostics: marginal invariance with and without imputed data, conditional moment consistency, and uncertainty
+  scaling.
+- TabPFN violates it as well. When samples are fed back and the model refit, its predictive CDF first widens and
+  then skews (arXiv 2505.11325, LMU Munich, 2025). They repair it *outside* the network: the PFN's PPD is only the
+  starting point, and a nonparametric Gaussian-copula update (Fong et al.) is iterated on top. They resample y at one
+  fixed x, which gives posteriors for conditional means and quantiles at that x. A PFN-only forward process was
+  infeasible for them because of TabPFN's cost.
+
+Our angle: make coherence a property of the learned update itself. The tool is an output-space martingale loss on the
+update step. Then use native predictive resampling over many x, which gives posteriors over functionals of the whole
+function (x*, f*) that a fixed-x copula update cannot give.
+
+**B. The update certifies its own inference error.**
+- A PFN's forward pass gives no signal of how far it is from the posterior it is meant to compute.
+- arXiv 2610.13764 (2026) decomposes PFN deployment error into prior, context and amortization error. It finds that
+  part of the amortization error is "removable": independent training runs disagree on hard inputs. That
+  disagreement, measured across an ensemble, is a label-free certificate. Our seed null of 0.05 nats is the same
+  phenomenon.
+- A fixed-point solve offers single-model diagnostics: the residual, zero vs random-start disagreement, and the loops
+  needed. If these correlate with actual error, one model certifies itself, at no ensemble cost.
+- It also makes predictions *anytime*: stop early, with a measured distance to convergence.
+
+**C. A belief state you can carry and modify.**
+- Merging and forgetting act on the state, not on raw data (see below).
+- The real version needs a fixed-size memory (M latent tokens). Then it is a filter in the strict sense: constant
+  state, unbounded streams, past the n ≤ 100 validity limit of our frozen PFNs.
+- That needs the recurrence to generalise beyond the training lengths, a known hard problem. DAD (arXiv 2103.02438)
+  is an existence proof that amortized sequential policies can generalise across sequence lengths.
+- It is a larger architecture change.
+
+**D. A canonical belief state for decision policies.** A converged, order-free memory is a clean input for a policy
+or value head, such as the anytime-acquisition controller. DAD shows the alternative: a policy on a pooled history
+embedding, trained with contrastive EIG bounds, with no explicit posterior. On its own D is weak, since a PFN's
+context also works as a policy input.
+
+**What a one-shot PFN can match.** A standard PFN could be trained for coherence too, by applying the same martingale
+loss to "append (x, y) to the context and re-run". The operator's distinct offers are:
+- an explicit update step the loss acts on;
+- uniqueness and order-freeness at the fixed point;
+- the residual certificate;
+- a modifiable state.
+
+**Hence the PFN + martingale-loss baseline is mandatory.** If it matches the fixed-point model on A, the operator is
+not needed for coherence. That is a useful result too.
+
+### Merging beliefs
+
+- **Two beliefs about the same function from disjoint data** (D₁, D₂). The exact rule is
+  p(f | D₁ ∪ D₂) ∝ p(f | D₁) p(f | D₂) / p(f). With per-point memory tokens, merging is concatenation [M_D₁; M_D₂]
+  plus loops to the fixed point of D₁ ∪ D₂. Both halves are a warm start, and the result is exact at convergence.
+- Uses:
+  - asynchronous or distributed BO: workers evaluating in parallel, each holding its own memory;
+  - merging fantasised branches in lookahead trees;
+  - a belief computed elsewhere, if the raw data cannot be moved. Per-point tokens nearly encode the data, so the
+    privacy gain is weak.
+- **With a fixed-size memory (C)**, merging needs a learned merge operator. If it is associative and commutative (a
+  monoid), streams can be processed by a parallel prefix scan in log depth, the trick behind parallel state-space
+  models. That is a principled reason for a fixed-size belief state.
+- **Beliefs about related functions** (other tasks, other fidelities) are a different case: not Bayes merging but
+  transfer, which needs a model of how the functions relate.
+
+### Forgetting
+
+- **Exact removal (downdate).** Drop a point's token and re-loop from the remaining memory as a warm start. At the
+  fixed point this is the posterior without that point. Uses: sliding windows, or retracting an observation found to
+  be corrupt.
+- **Discounting.** Give point i a weight w_i, for example λ^(t−i), so the update becomes a tempered (power)
+  likelihood. For a GP this equals a per-point noise variance σ²/w_i. So a model trained on a prior with
+  heteroscedastic per-point noise, and given w_i (or the noise level) in its injection, can discount on demand.
+- **Process noise (the Kalman view).** Forgetting proper is a *predict step*. Between observations the latent function
+  drifts (f_t = f_{t−1} + noise), so old data loses relevance at a rate the prior specifies. Training on a prior with
+  drift and time stamps gives that predict step.
+  - A one-shot PFN can do the same with time as an extra input.
+  - The filter version only pays off with a fixed-size state.
+- **Monitor-driven.** When surprise exceeds its expectation (s_t − H_t drifting up), increase the discount: tempering
+  set from prequential performance. This idea is close to SafeBayes; no source has been checked yet.
+
+### Where Bayesian filters are worthwhile
+
+Classical uses are tracking and navigation (Kalman filters), robotics (SLAM), econometric and financial state-space
+models, data assimilation in weather and ocean models, adaptive control, and non-stationary bandits.
+
+They share five traits:
+1. unbounded streams with bounded memory or latency;
+2. a latent state that evolves, so old data loses relevance;
+3. a decision at every step;
+4. calibrated uncertainty needed online;
+5. data that cannot be stored or revisited.
+
+Static-function BO at n ≤ 100 has only trait 3, so it does not need a filter for compute. Filters would be worthwhile
+for:
+- long or streaming BO (online tuning of a running system, thousands of evaluations, a drifting objective);
+- contextual or non-stationary BO;
+- training policies by RL over simulated BO trajectories, where each rollout step is a belief update;
+- sequential experimental design with a real-time budget.
+
+For the static case, the value of the filter view is not compute but *correctness*: coherent updates (A) and certified
+inference (B).
+
+### Focus: A and B
+
+**Why these two.** Both are claims about correctness, not speed, so they survive the cost argument. Both test
+something the pilot already hinted at: order-free chaining, and residuals that track surprise. Both are mostly
+evaluations of models we already have, plus one round of fine-tuning. Both feed this project: fantasy-based and
+entropy-search acquisitions (A), and knowing when the surrogate is unreliable, an input for switching between
+acquisitions (B).
+
+**What we learn from A.**
+1. **How martingale-deficient our PFNs are,** and where: by n, by d, near data vs extrapolation, and under
+   resampling drift. If the deficiency is large, every fantasy-based acquisition built on them is biased. The size of
+   the EPIG bias is measured directly.
+2. **Whether an output-space martingale loss removes the deficiency without costing NLL,** for the PFN (re-run with
+   appended data) and for the fixed-point model (fold-in). The comparison tells whether the operator adds anything
+   for coherence.
+3. **Whether predictive resampling gives calibrated posteriors over x* and f*,** measured against the exact GP
+   oracle's posterior samples, for the PFN and the fixed point, with and without the loss. If yes, entropy-search
+   acquisitions come from the surrogate itself.
+
+**What we learn from B.**
+1. **Whether convergence diagnostics predict per-instance error:** residual at the operating K, loops to 1e-3, and
+   zero-vs-random-start disagreement, against the per-function NLL gap to the GP oracle. This is done in the prior
+   and under misspecified data.
+2. **How they compare with the seed-ensemble certificate** of arXiv 2610.13764: pfn vs pfn_s1 disagreement as the
+   baseline.
+3. **Whether early stopping on the residual is safe:** at equal mean loops, residual-stopped predictions should be no
+   worse than fixed-K ones.
+
+### Plan
+
+- **Phase 3′, evaluation `eval_coherence`, no training.** On pfn, pfn_s1, encdec_untied, the pilot fixedpoint and the
+  chosen Phase-1 loop arm:
+  1. **Martingale gap.** For query x and test points X*, compare p(·|D, X*) with the average over M sampled y of
+     p(·|D ∪ (x, y), X*). Report KL to the M-sample mixture and the split-half unbiased Cramér estimate (below). Use
+     n ∈ {1, 5, 20, 50}, x near or far from the data, d ∈ {1..4}. The fixed-point model's update is the fold-in; the
+     PFN's update is re-running with the point appended.
+  2. **Resampling drift.** Run R = 100-step predictive-resampling chains at uniform x, with B chains per function.
+     Record the mean and quantiles of the chain-averaged predictive at fixed test points against the start (Falck's
+     marginal invariance), plus the 2505.11325-style CDF QQ.
+  3. **p(x* | D) by predictive resampling.** Use a grid of G points in d ∈ {1, 2}, with C chains per function: sample
+     y on the grid in random order and fold each in, then x* = argmin on the grid. Compare with exact GP posterior
+     samples on the same grid (true hyperparameters), by log-probability of the true argmin cell, entropy, and total
+     variation.
+  4. **EPIG bias.** Expected shift vs mutual information for candidate x, from the same samples.
+  5. **Certificate.** Per function, residual / loops / start disagreement vs the NLL gap to the GP oracle (Spearman,
+     AUROC for the worst decile), in-prior and on the monitor's misspecified sources; pfn vs pfn_s1 disagreement as
+     the baseline.
+- **Phase 4, martingale-loss fine-tunes,** with controls. From pfn (167k) and the Phase-1 loop arm: fine-tune with
+  NLL + λ·L_mart, and with NLL only (λ = 0, same steps). That is four runs: `pfn_ft`, `pfn_mart`, `loop_ft`,
+  `loop_mart`. All are re-evaluated with `eval_coherence` and `eval_foldin`.
+  - L_mart in output space: for a context D, a query x (a random point) and test points X*, draw 2M samples
+    y_m ~ p(·|D, x) without gradient through the sampling. Form the update predictives q_m = p(·|D ∪ (x, y_m), X*) and
+    the halves' mean CDFs F̄_A and F̄_B.
+  - Then L_mart = ⟨F_p − F̄_A, F_p − F̄_B⟩, summed over bins and averaged over X*, with F_p the CDF of p(·|D, X*)
+    held fixed (stop-gradient).
+  - This is an *unbiased* estimate of the squared Cramér distance between the predictive and the averaged update. A
+    plug-in KL to an M-sample mixture is biased upward by the samples' spread, so it would push the model to ignore
+    new data.
+- **Parked:** Phase 2 fold modes, and `eval_filter`'s batch / budget / monitor parts. The code is written and tested
+  (fc39c58). The monitor's misspecified sources are reused by the certificate test.
