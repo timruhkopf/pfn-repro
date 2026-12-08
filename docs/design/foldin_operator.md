@@ -674,3 +674,37 @@ At n ≤ 100, items 1 and 2 are the reasons to pursue this.
   - The robustly useful part of A is the *measurement*: the one-step martingale gap and the EPIG bias. They decide
     whether fantasy-based acquisitions on PFNs (knowledge gradient, batch fantasies, EPIG) can be trusted, at any d.
   - x* by resampling is secondary: a d ≤ 2 demonstration and a consistency check against direct x* models.
+
+### x* and f* from chains, and what they cost (2026-12-08, evening)
+
+The context limit is set aside here: n ≤ 100 is our quick-test checkpoint, not a property of PFNs.
+
+**Reading x* and f* off chains.**
+- One chain imputes ŷ at locations x₁, x₂, … sequentially, each from the predictive given D plus the previous
+  imputations. The result is one joint sample of f at those locations. Its argmin and min are one draw of (x*, f*).
+- C chains give C draws: the empirical distribution of x*, the histogram of f*, and the joint of the two. This is
+  Monte Carlo, not a closed-form density, so errors scale as 1/√C.
+- The locations may be chosen *adaptively*, as any function of the earlier imputations in the same chain. The chain
+  rule still gives the joint. So a chain can go coarse-to-fine around its own running argmin, and needs no dense
+  grid.
+- A single chain is a Thompson-sampling draw.
+
+**Cost compared with a one-shot x* model.**
+- A chain of T steps costs T forwards with growing context. A bidirectional context costs about L·(n + t)² per step,
+  so the total is about C·T·(n + T)² against about n² for a one-shot model.
+- Example: C = 256, T = 50, n = 20 is roughly 10⁵ times the FLOPs of one forward. On a GPU with a small model that is
+  about 0.1–1 s wall-clock against milliseconds.
+- Cheaper variants:
+  - a causal, KV-cached context, where appending costs O(n + t) per step; it must still be trained to be coherent;
+  - fold-in with the two-way mode, at O(n·k) per loop;
+  - fewer chains: Thompson sampling needs one per draw.
+
+**When chains are worth it despite the cost.**
+1. **The prior is not simulable** but the PFN is available, for example a foundation PFN applied to real data. Then
+   no direct x* head can be trained, and resampling is the only route from a PPD-only model to x*.
+2. **Functionals nobody trained a head for:** the joint of x* and f*, P(f* > best observed − ε) for stopping, or
+   quantities under hypothetical data.
+3. **Consistency:** x* and the predictive come from one model.
+
+For our simulable GP prior, a direct x* model (alpha-PFN style) wins on cost. Chains are its reference and
+consistency check, not its replacement.
