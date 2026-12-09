@@ -1,0 +1,9 @@
+# @package _global_
+# Compute–accuracy and fold-in probes of LoopedPFN (#9, notebook 15): cold compute–accuracy grid (context x query
+# loops), residual stopping, warm fold-ins against controlled surprise, locality, sequential drift and order.
+# Checkpoints (relative to the runs root) are set at launch, e.g.
+#   task.checkpoints='{pfn: foldin/pilot_20261207-194224/0/checkpoint.pt, multik: contract/<id>/0/checkpoint.pt, ...}'
+defaults:
+  - /prior: rff_gp
+  - override /task: eval_contract
+seed: 0

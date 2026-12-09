@@ -751,16 +751,27 @@ simplified architecture, so the result is clean. It does not fine-tune the exist
 **Purpose:** let attention actively seek out evidence that is not yet fully folded in, so that it propagates into
 the context faster. It is a flag on *pending* evidence. It does not mark old versus new as such.
 
-**Constraint:** the fixed point must stay the cold solve's, otherwise path independence is lost. Three arms:
-- `none`: no marker (the safe baseline).
-- `flag`: a learned vector added to the pending tokens' injection, and a learned key bias for them, for the length
-  of the fold-in round. While it is on, the map differs from the cold one. When the round ends (residual below
-  tolerance) the flag is dropped and the iteration continues for a few settle loops. Training includes the
-  KL(cold ‖ warm) term, so the settled state must match the cold solve.
-- `self-erasing`: each token's flag is its own relative change in the last loop, r_i = ||h_i^k − h_i^{k−1}|| /
-  ||h_i^k||, fed through a learned key bias b · r_i. It vanishes at the fixed point, so the fixed points are those
-  of the unmarked map and no switch-off step is needed. It also acts in cold solves, where every token starts out
-  "pending". Recommended as the main marker arm.
+**Constraint:** the fixed point must stay the cold solve's, otherwise path independence is lost.
+
+**Decision (2026-12-09, user):** an implicit marker, `resbias`. The explicit `flag` arm is dropped.
+- Each token j carries r_j, its relative change in the last loop, ||h_j^k − h_j^{k−1}|| / ||h_j^k||.
+- Each head adds beta_h · r_j to the attention logits of key j: tokens that are still changing get attended to
+  more. r_j is detached.
+- **No bias on the result.** At a fixed point every r_j = 0. Every key then gets the same bias, and softmax
+  removes it. So the fixed points are exactly those of the unmarked map, and only the path changes. This is tested
+  in `tests/test_contract.py`. Formally the iteration is second-order (it depends on h^k and h^{k−1}); its fixed
+  points (h, h) are those of h = f(h).
+- **No hand-made calibration.** beta_h is learned, starting at 0 (the unmarked map). Only the early-K readouts
+  depend on it: at convergence it has no effect. So beta is trained purely to converge faster.
+- **On the path:**
+  - in a fold-in, a new token starts at 0 (r = 1) and is read first; tokens that change by reading it are read
+    next, so the news spreads as a wavefront;
+  - in a cold solve all tokens change and the biases roughly cancel.
+- Related: residual belief propagation (Elidan, McGraw & Koller, UAI 2006, `status: to-verify`) schedules
+  messages by how much they still change.
+- **Risks:**
+  - feedback ringing (bound beta if it shows);
+  - no effect on the asymptotic rate. It shortens the transient, which is where the warm-loop floor is.
 
 ### Training: lever 2, readout at early loop counts
 
@@ -796,7 +807,15 @@ the context faster. It is a flag on *pending* evidence. It does not mark old ver
   - warm loops against surprise (natural and controlled-quantile points);
   - drift and order KL after 100 insertions.
 
-**C2, marker.** The `none`, `flag` and `self-erasing` arms on the winner of C1.
+**C2, marker.** `none` vs `resbias` on the winner of C1. The `multik_resbias` arm runs concurrently with C1; if C1
+picks the final-only readout, C2 is re-run on it.
+
+**Implementation (2026-12-09).**
+- `experimental/contract.py`: `LoopedPFN` and `ContractTrainer`.
+- `tasks/eval_contract.py`.
+- Experiments `contract` and `eval_contract` (notebooks 14 and 15).
+- Queries read the context's keys of the last context loop. At a fixed point these equal the keys of the final
+  state, and this needs no extra pass.
 
 **C3 (conditional).** A residual penalty after k loops, if C1 and C2 leave contraction slow.
 

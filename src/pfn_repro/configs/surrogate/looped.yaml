@@ -1,0 +1,13 @@
+# LoopedPFN (#9, design "Contraction first"): one looped stack of n_loop_layers blocks, read-only query tokens,
+# linear bar head, zero start; experimental/contract.py.
+_target_: pfn_repro.experimental.contract.LoopedPFN
+d_model: 128
+n_heads: 4
+d_ff: 512
+n_bins: 1000
+n_loop_layers: 2
+alpha: 0.5
+spectral_qk: true
+marker: none          # none | resbias (the implicit, self-erasing marker: key bias beta_h * r_j)
+k_eval: 32            # context loops of forward() (validation)
+k_query_eval: 16      # query loops of forward()
