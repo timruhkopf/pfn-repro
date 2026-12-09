@@ -708,3 +708,101 @@ The context limit is set aside here: n ≤ 100 is our quick-test checkpoint, not
 
 For our simulable GP prior, a direct x* model (alpha-PFN style) wins on cost. Chains are its reference and
 consistency check, not its replacement.
+
+## Contraction first: a simplified looped architecture (2026-12-09)
+
+**Where we stand.** The results so far (notebooks 08–10, log entries of 2026-12-08) show:
+- The fold-in operator is valid: a warm fold-in reaches the same fixed point as a cold solve.
+- It is not more coherent than a PFN, and its convergence diagnostics do not certify error.
+- What it can offer is compute: an update whose cost scales with how surprising the new evidence is, and
+  starting from the previous fixed point (warm start).
+- loop2 shows the problem. It is accurate (0.13 nats better than the PFN) but expensive:
+  - about 64 block applications to encode the context, against 6 PFN layers;
+  - about 50 warm loops per fold-in;
+  - a weak link between surprise and loop count (Spearman 0.02–0.26).
+- The pilot `fixedpoint`, trained on short loop counts, contracts fast (warm loops 17–20, Spearman 0.3–0.57) but
+  is 0.19 nats less accurate.
+
+**Decision.** The next stage drives down compute by making the map contract fast. It starts from scratch on a
+simplified architecture, so the result is clean. It does not fine-tune the existing models.
+
+### Architecture
+
+**One looped stack of L blocks.** There is no separate encoder and decoder. Three token types share the loop:
+
+| token | input injected every loop | attends to | is attended by |
+|---|---|---|---|
+| context evidence | embed(x, y) | evidence + pending | everything |
+| pending evidence (new, not yet folded in) | embed(x, y) + marker | evidence + pending | everything |
+| query | embed(x) | evidence + pending | nothing (read-only) |
+
+- **Readout:** a linear bar head on the query states. The 6-layer cross-attention decoder is removed.
+- **Start states:** every token starts at zero, including new evidence. The previous-round predictive embedding as
+  a start state (the `belief` mode) is dropped: queries are not kept between rounds, so there is nothing to start
+  from.
+- **Queries are always solved cold.** The next round may query elsewhere, and acquisition maximisation queries many
+  points under one fixed history H_Dt. Their keys are the converged context, which queries do not change, so a
+  query solve costs O(n) per loop per query and runs against a fixed memory.
+- **Kept from before:** damping α = 0.5, spectral normalisation of W_Q and W_K, raw input re-injected every loop.
+  No distillation from a PFN: the architecture must reach PFN accuracy from the prior alone.
+
+### The marker
+
+**Purpose:** let attention actively seek out evidence that is not yet fully folded in, so that it propagates into
+the context faster. It is a flag on *pending* evidence. It does not mark old versus new as such.
+
+**Constraint:** the fixed point must stay the cold solve's, otherwise path independence is lost. Three arms:
+- `none`: no marker (the safe baseline).
+- `flag`: a learned vector added to the pending tokens' injection, and a learned key bias for them, for the length
+  of the fold-in round. While it is on, the map differs from the cold one. When the round ends (residual below
+  tolerance) the flag is dropped and the iteration continues for a few settle loops. Training includes the
+  KL(cold ‖ warm) term, so the settled state must match the cold solve.
+- `self-erasing`: each token's flag is its own relative change in the last loop, r_i = ||h_i^k − h_i^{k−1}|| /
+  ||h_i^k||, fed through a learned key bias b · r_i. It vanishes at the fixed point, so the fixed points are those
+  of the unmarked map and no switch-off step is needed. It also acts in cold solves, where every token starts out
+  "pending". Recommended as the main marker arm.
+
+### Training: lever 2, readout at early loop counts
+
+- **Loss:** NLL of the query readout averaged over several loop counts:
+  - cold solve from zero, read out at K ∈ {2, 4, 8} and at K_conv ~ U{16..32};
+  - warm fold-in of 1–4 new points into a converged old state (solved without gradient), read out at K_warm ∈ {1,
+    2, 4, 8};
+  - KL(cold ‖ warm) at the converged warm state.
+  - This rewards being nearly done early while still converging. The current models were trained only at 16–48
+    loops, which lets them use slow dynamics for free.
+- **Gradients:** full backpropagation for the small K; the last 5 loops (truncated BPTT) for K_conv.
+- **Postponed** until levers 1 and 2 are measured: a residual penalty after k loops. The Jacobian penalty and
+  changes to damping are not planned.
+
+### Inference
+
+- **Stopping rule:** stop on the residual, with the tolerance taken from notebook 13. This applies to the context
+  solve and to the query solves.
+- **Solver:** Anderson acceleration (lever 1) if notebook 13 finds it useful. The probe on the existing models shows
+  it mainly speeds up the tail (residual < 1e-3), not the early transient.
+- **Deferred:** stopping on the change of the predictive between loops. It needs cheap query readouts, which this
+  architecture provides (a linear head), but the residual comes first.
+
+### Experiments
+
+**C1, early-convergence readout.**
+- Arms: final-only readout (K_conv only) vs multi-K readout. Same architecture (L = 2, d_model 128), marker `none`,
+  same steps, from scratch.
+- Reference: pfn (6 layers).
+- Readouts:
+  - the compute–accuracy curve: NLL against block applications, context and query solves counted separately;
+  - warm KL against loops;
+  - warm loops against surprise (natural and controlled-quantile points);
+  - drift and order KL after 100 insertions.
+
+**C2, marker.** The `none`, `flag` and `self-erasing` arms on the winner of C1.
+
+**C3 (conditional).** A residual penalty after k loops, if C1 and C2 leave contraction slow.
+
+**Inputs from probes now running:**
+- **notebook 13** (eval_solver): the compute–accuracy curve of the existing models, Anderson, residual stopping, warm
+  loops against controlled surprise, and the locality of updates. If updates are local, a later step can loop only
+  the neighbourhood of the new evidence.
+- **notebook 12** (fold-mode ablation, running): whether fold-in training speeds up warm updates, and whether the
+  `belief` start helps. It does not affect the decision to drop the decoder.
