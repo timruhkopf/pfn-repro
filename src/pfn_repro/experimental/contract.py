@@ -26,7 +26,7 @@ unmarked map, only the path changes. A new token starts at r = 1 (from state 0),
 - warm: the last k_new in 1..max_new points folded into the old context solved to K_conv without gradient,
   read out at `k_warm_early` and at K_w,conv ~ U{k_conv};
 - every readout solves the queries from zero: the converged readouts for K_q ~ U{k_query} loops, an early
-  readout at K for max(2, min(K, K_q)) loops (early in both);
+  readout at K for max(2, min(K, K_q)) loops (early in both); gradients through the last `bptt` query loops;
 - loss = NLL(cold, K_conv) + mean_K NLL(cold, early K) + NLL(warm, K_w,conv) + mean_K NLL(warm, early K)
   + lam_kl * KL(cold@K_conv (detached) || warm@K_w,conv).
 Empty `k_cold_early` / `k_warm_early` give the final-only arm (C1).
@@ -205,13 +205,20 @@ class LoopedPFN(nn.Module):
         res = (u - hq).norm(dim=-1) / u.norm(dim=-1).clamp_min(1e-8)  # per query [B, Tq]
         return (1 - self.alpha) * hq + self.alpha * u, res
 
-    def query_solve(self, s: ContextState, eq: torch.Tensor, K: int, tol: float | None = None):
+    def query_solve(
+        self, s: ContextState, eq: torch.Tensor, K: int, tol: float | None = None, grad_last: int | None = None
+    ):
         """Queries from 0 for K loops against the cache of the context's last loop (stops early once every query's
-        residual < tol). -> (logits [B, Tq, n_bins], loops run, last residual [B, Tq])."""
+        residual < tol; grad_last: backpropagate only through the last `grad_last` loops).
+        -> (logits [B, Tq, n_bins], loops run, last residual [B, Tq])."""
         assert s.cache is not None, "a query solve needs a context state produced by `step`"
         hq, res, loops = torch.zeros_like(eq), None, 0
         while loops < K:
-            hq, res = self.query_step(hq, eq, s.cache)
+            if grad_last is not None and loops < K - grad_last:
+                with torch.no_grad():
+                    hq, res = self.query_step(hq, eq, s.cache)
+            else:
+                hq, res = self.query_step(hq, eq, s.cache)
             loops += 1
             if tol is not None and bool((res < tol).all()):
                 break
@@ -255,8 +262,8 @@ class ContractTrainer(PFNTrainer):
 
     def _readouts(self, m: LoopedPFN, e, s0, early, K, kq, eq):
         s, states = m.solve(e, s0, K, grad_last=self.bptt, readout_at=set(early))
-        early_logits = {k: m.query_solve(states[k], eq, max(2, min(k, kq)))[0] for k in early}
-        return s, m.query_solve(s, eq, kq)[0], early_logits
+        q = lambda st, k: m.query_solve(st, eq, k, grad_last=self.bptt)[0]  # noqa: E731
+        return s, q(s, kq), {k: q(states[k], max(2, min(k, kq))) for k in early}
 
     def forward(self, batch: dict) -> torch.Tensor:
         m: LoopedPFN = self.model  # type: ignore[assignment]
