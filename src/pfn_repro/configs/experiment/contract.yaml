@@ -20,3 +20,4 @@ task:
     bptt: 5
     lam_kl: 1.0
     fold_in: true
+    n_test_early: 64     # test points of the early readouts (memory); the converged readouts use all n_test

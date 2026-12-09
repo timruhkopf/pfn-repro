@@ -27,6 +27,7 @@ unmarked map, only the path changes. A new token starts at r = 1 (from state 0),
   read out at `k_warm_early` and at K_w,conv ~ U{k_conv};
 - every readout solves the queries from zero: the converged readouts for K_q ~ U{k_query} loops, an early
   readout at K for max(2, min(K, K_q)) loops (early in both); gradients through the last `bptt` query loops;
+  the early readouts use the first `n_test_early` test points (memory), the converged ones all;
 - loss = NLL(cold, K_conv) + mean_K NLL(cold, early K) + NLL(warm, K_w,conv) + mean_K NLL(warm, early K)
   + lam_kl * KL(cold@K_conv (detached) || warm@K_w,conv).
 Empty `k_cold_early` / `k_warm_early` give the final-only arm (C1).
@@ -248,12 +249,14 @@ class ContractTrainer(PFNTrainer):
         bptt: int = 5,
         lam_kl: float = 1.0,
         fold_in: bool = True,
+        n_test_early: int = 64,
         **kwargs,
     ) -> None:
         super().__init__(*args, **kwargs)
         self.k_conv, self.k_query = tuple(k_conv), tuple(k_query)
         self.k_cold_early, self.k_warm_early = tuple(k_cold_early), tuple(k_warm_early)
         self.max_new, self.bptt, self.lam_kl, self.fold_in = max_new, bptt, lam_kl, fold_in
+        self.n_test_early = n_test_early
         self._kgen = torch.Generator().manual_seed(self.seed + 7919)
         self._aux: dict = {}
 
@@ -262,8 +265,9 @@ class ContractTrainer(PFNTrainer):
 
     def _readouts(self, m: LoopedPFN, e, s0, early, K, kq, eq):
         s, states = m.solve(e, s0, K, grad_last=self.bptt, readout_at=set(early))
-        q = lambda st, k: m.query_solve(st, eq, k, grad_last=self.bptt)[0]  # noqa: E731
-        return s, q(s, kq), {k: q(states[k], max(2, min(k, kq))) for k in early}
+        q = lambda st, k, eq: m.query_solve(st, eq, k, grad_last=self.bptt)[0]  # noqa: E731
+        eq_e = eq[:, : self.n_test_early]
+        return s, q(s, kq, eq), {k: q(states[k], max(2, min(k, kq)), eq_e) for k in early}
 
     def forward(self, batch: dict) -> torch.Tensor:
         m: LoopedPFN = self.model  # type: ignore[assignment]
@@ -295,7 +299,7 @@ class ContractTrainer(PFNTrainer):
         a, log = self._aux, {}
         total = log["nll_cold"] = self._nll(a["logits_cold"], y_te)
         if a["early_cold"]:
-            early = {k: self._nll(v, y_te) for k, v in a["early_cold"].items()}
+            early = {k: self._nll(v, y_te[:, : v.shape[1]]) for k, v in a["early_cold"].items()}
             total = total + torch.stack(list(early.values())).mean()
             log.update({f"nll_cold_K{k}": v for k, v in early.items()})
         if "logits_warm" in a:
@@ -303,7 +307,7 @@ class ContractTrainer(PFNTrainer):
             total = total + log["nll_warm"] + self.lam_kl * a["kl"]
             log["kl"] = a["kl"]
             if a["early_warm"]:
-                early = {k: self._nll(v, y_te) for k, v in a["early_warm"].items()}
+                early = {k: self._nll(v, y_te[:, : v.shape[1]]) for k, v in a["early_warm"].items()}
                 total = total + torch.stack(list(early.values())).mean()
                 log.update({f"nll_warm_K{k}": v for k, v in early.items()})
         for k in ("res_cold", "res_warm"):
