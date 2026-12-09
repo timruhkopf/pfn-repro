@@ -242,3 +242,14 @@ notebook 08's choice of arm.
 - **B. Certificate:** fixedpoint INCONCLUSIVE (loops, median Spearman 0.15), loop2 NO-GO (0.07), seed-ensemble JS
   0.29. B is dropped in its current form.
 - GPU is idle since 19:42. `decide` for eval_loopenc, eval_coherence and foldin_mart is left to the user.
+
+## 2026-12-09 10:25 — Fold-mode ablation on loop2 launched (user request; martingale loss dropped)
+
+- Launched at b2a032f: `scripts/foldmode_driver.sh` (PID 2610704, `~/foldmode_driver.log`).
+- Arms: `foldmode/pilot_20261209-101635` (append), `-101637` (belief), `-101640` (twoway), `-101643` (cold control).
+  Each is 20k steps from loop2 with fold-in terms; the control is cold-only.
+- eval_foldmode follows automatically. Notebooks 11 and 12 were pre-registered before launch.
+- Verified locally: 30-step CPU smoke runs of all four arms; a tiny CPU eval_foldmode on the smoke checkpoints.
+- Rates: about 0.36 s/step for the fold-in arms and 0.18 for the control, all running concurrently. ETA all done
+  ~12:30–13:00. The deadline stop is set for 18:00.
+- The Direction D session was informed.
