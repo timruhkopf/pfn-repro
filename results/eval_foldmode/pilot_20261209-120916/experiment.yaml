@@ -1,0 +1,25 @@
+# @package _global_
+# Evaluation of the loop2 fold-mode fine-tunes (#9, notebook 12) with tasks/eval_foldin.py, on the same held-out sets
+# as notebooks 07/08. Checkpoints (paths relative to the runs root) are set at launch:
+#   task.checkpoints='{pfn: ..., pfn_s1: ..., loop2: foldin/pilot_20261208-095454/0/checkpoint.pt, loop2_cold: ...,
+#                      loop2_append: ..., loop2_belief: ..., loop2_twoway: ...}'
+# <name>@K<k> is a fixed-point model decoded after k cold loops from zero.
+defaults:
+  - /prior: rff_gp
+  - override /task: eval_foldin
+task:
+  kl_ref: pfn
+  per_model_tables: true
+  pairs:
+    - [loop2_append@K32, loop2_cold@K32]   # accuracy cost of the fold-in terms (gating, per arm)
+    - [loop2_belief@K32, loop2_cold@K32]
+    - [loop2_twoway@K32, loop2_cold@K32]
+    - [loop2_cold@K32, loop2@K32]          # 20k more cold-only steps
+    - [loop2_belief@K32, loop2_append@K32] # mode vs mode (cold accuracy should not differ for belief)
+    - [loop2_twoway@K32, loop2_append@K32]
+    - [loop2_append@K32, pfn]
+    - [pfn_s1, pfn]                        # null control: training-seed noise
+    - [loop2_append@K16, loop2_append@K32] # did the fold-in terms speed up cold convergence too?
+  e1:
+    e0_ks: [6, 16, 32, 64, 128]
+    warm_ks: [1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64]

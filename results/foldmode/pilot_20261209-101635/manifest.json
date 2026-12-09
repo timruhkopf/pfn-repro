@@ -1,0 +1,30 @@
+{
+ "id": "pilot_20261209-101635",
+ "experiment": "foldmode",
+ "stage": "pilot",
+ "kind": "grid",
+ "command": "just sweep detached pilot experiment=foldmode surrogate.fold_mode=append task.trainer.deadline=2026-12-09T18:00 seed=0",
+ "overrides": [
+  "experiment=foldmode",
+  "surrogate.fold_mode=append",
+  "task.trainer.deadline=2026-12-09T18:00",
+  "seed=0"
+ ],
+ "backend": "detached",
+ "commit": "b2a032fcee312df9924709d5f2f1e8f642237395",
+ "branch": "HEAD",
+ "tag": "sweep/foldmode/pilot_20261209-101635",
+ "allow_dirty": false,
+ "host": "ulysses",
+ "created": "2026-12-09T10:16:35",
+ "editable_dependencies": {},
+ "status_counts": {
+  "DONE": 1
+ },
+ "first_start": "2026-12-09T10:16:37",
+ "last_end": "2026-12-09T12:06:07",
+ "wall_h": 1.825,
+ "device_h": 0.0,
+ "snapshot_created": "2026-12-09T12:23:28",
+ "sweep_dir": "runs/foldmode/pilot_20261209-101635"
+}

@@ -1,0 +1,33 @@
+# @package _global_
+# Fold modes on the Phase-1 loop2 arm (#9, notebook 11): fine-tune loop2 (2 blocks per loop, trained on cold solves
+# to convergence) with the fold-in terms of FoldinTrainer (warm fold-ins of 1-4 new points after K_warm loops from
+# the converged old memory + KL(cold || warm)), no martingale loss. One detached sweep per arm:
+#   surrogate.fold_mode=append|belief|twoway  (task.trainer.fold_in=true, the default here)
+#   control: surrogate.fold_mode=append task.trainer.fold_in=false  (cold-only: the effect of 20k more steps)
+defaults:
+  - foldin
+  - override /surrogate: loopenc
+  - _self_
+surrogate:
+  d_model: 128
+  n_heads: 4
+  d_ff: 512
+  n_bins: 1000
+  n_dec_layers: 6
+  n_loop_layers: 2
+  fold_mode: append
+task:
+  init_from: foldin/pilot_20261208-095454/0/checkpoint.pt   # loop2, 155k steps (notebook 08: GO arm)
+  trainer:
+    n_steps: 20000
+    lr: 1.0e-4
+    warmup_steps: 500
+    save_every: 5000
+    fold_in: true
+    k_cold: [16, 48]
+    k_warm: [1, 8]
+    max_new: 4
+    lam_kl: 1.0
+    bptt: 5
+  validation:
+    every_n_steps: 2500

@@ -253,3 +253,21 @@ notebook 08's choice of arm.
 - Rates: about 0.36 s/step for the fold-in arms and 0.18 for the control, all running concurrently. ETA all done
   ~12:30–13:00. The deadline stop is set for 18:00.
 - The Direction D session was informed.
+
+## 2026-12-09 12:45 — Solver/locality probes and fold-mode ablation evaluated; design changed to contraction first
+
+- **Design** (a6aead8, user decision): a simplified looped architecture trained from scratch.
+  - One stack with evidence, pending and query tokens and a linear readout.
+  - Readout at early loop counts; residual stopping.
+  - No distillation and no damping changes. The martingale loss is dropped.
+- **eval_solver** (`pilot_20261209-115236`, notebook 13, log §1):
+  - No model beats the PFN at ≤ 12 block applications.
+  - Anderson is not useful (10% saving).
+  - Residual stopping is viable at 1e-2.
+  - Surprise tracks the warm loop count (0.77–0.95) above a floor set by the contraction rate.
+  - Fast-contracting maps update locally.
+  - The converged-trained arms show solver overfitting (about 0.02 nats).
+- **eval_foldmode** (`pilot_20261209-120916`, notebook 12, log §1): NO-GO. The fold-in terms cut drift from 0.13 to
+  0.02 and the KL after 1 warm loop from 2.6 to 0.1, but plateau at a drift of 0.02 and cost 0.05 nats. belief does
+  not help; twoway diverges sequentially.
+- GPU idle since 12:23. `decide` for eval_solver, foldmode and eval_foldmode is left to the user.

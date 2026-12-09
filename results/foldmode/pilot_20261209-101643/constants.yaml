@@ -1,0 +1,48 @@
+prior.lengthscale_range: '[0.01, 5.0]'
+prior.n_rff: 1024
+prior.name: rff_gp
+prior.outputscale_range: '[1.0, 2.0]'
+prior.y_scale: cdf
+seed: 0
+surrogate._target_: pfn_repro.experimental.foldin.FixedPointPFN
+surrogate.alpha: 0.5
+surrogate.d_ff: 512
+surrogate.d_model: 128
+surrogate.fold_mode: append
+surrogate.init_std: 1.0
+surrogate.k_eval: 32
+surrogate.n_bins: 1000
+surrogate.n_dec_layers: 6
+surrogate.n_heads: 4
+surrogate.n_loop_layers: 2
+surrogate.spectral_qk: true
+task.batch_size: 64
+task.device: cuda
+task.init_from: foldin/pilot_20261208-095454/0/checkpoint.pt
+task.name: train_pfn
+task.trainer.bptt: 5
+task.trainer.deadline: 2026-12-09T18:00
+task.trainer.fold_in: false
+task.trainer.grad_clip: 1.0
+task.trainer.k_cold: '[16, 48]'
+task.trainer.k_warm: '[1, 8]'
+task.trainer.lam_kl: 1.0
+task.trainer.log_every: 500
+task.trainer.lr: 0.0001
+task.trainer.max_new: 4
+task.trainer.max_train: 100
+task.trainer.min_train: 1
+task.trainer.mixed_precision: true
+task.trainer.n_steps: 20000
+task.trainer.n_test: 256
+task.trainer.p_random_init: 0.5
+task.trainer.save_every: 5000
+task.trainer.warmup_steps: 500
+task.trainer_cls: pfn_repro.experimental.foldin.FoldinTrainer
+task.validation.context_sizes: '[5, 20, 50]'
+task.validation.dims: '[1, 2, 3, 4]'
+task.validation.every_n_steps: 2500
+task.validation.n_functions: 64
+task.validation.n_points: 200
+task.variable_dim_min: 1
+task.x_dim: 4

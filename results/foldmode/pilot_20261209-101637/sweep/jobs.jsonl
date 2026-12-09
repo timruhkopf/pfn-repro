@@ -1,0 +1,1 @@
+{"member": 0, "overrides": ["experiment=foldmode", "surrogate.fold_mode=belief", "task.trainer.deadline=2026-12-09T18:00", "seed=0"]}
