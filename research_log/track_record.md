@@ -286,3 +286,13 @@ notebook 08's choice of arm.
 - **Pre-registered:** notebooks 14 (training) and 15 (C1/C2 decision rules, contraction-first GO).
 - **Launched** 13:36 on ulysses (three concurrent pilot sweeps `contract/pilot_20261209-1336{12,14,17}`: final,
   multik, multik_resbias). ETA about 04:00 on 2026-12-10; deadline 08:00. Direction D informed.
+
+## 2026-12-09 17:40 — Provisional look at the 20k-step checkpoints (not pre-registered; scratch)
+
+- **What ran:** a reduced eval_contract on CPU locally (16 functions, coarser grids). Output in
+  `runs/_scratch/evc_ck20k` (scratch, untracked; checkpoints in `runs/contract_ck20k/`).
+- **Provisional result:** multi-K roughly halves warm fold-in cost and drift; residual bias shows no speed benefit
+  yet.
+- **Found:** the reference pfn trained for 167k steps, not 100k. Correction in the contract log; at matched steps the
+  arms' validation NLL equals the pfn's.
+- The training sweeps continue; ETA about 04:30–05:00.
