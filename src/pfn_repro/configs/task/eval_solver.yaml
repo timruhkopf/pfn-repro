@@ -1,0 +1,20 @@
+# Solver and locality probes of fixed-point PFNs (#9; tasks/eval_solver.py; notebook 13).
+name: eval_solver
+device: auto
+checkpoints: null        # name -> checkpoint path relative to paths.runs (FixedPointPFN; a plain PFN is the reference)
+dims: [1, 2, 3, 4]
+n_functions: 64
+n_max: 100
+n_test: 100
+data_seed: 666000        # the held-out sets of eval_foldin (notebooks 07/08)
+ns: [5, 20, 50, 100]
+solvers: [picard, anderson]
+anderson_m: 5
+k_max: 96                # evaluations of G in the cold curve
+k_target: 160            # Anderson steps for the converged references (cold nll_conv, warm targets)
+curve_ks: [1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96]
+tols: [0.1, 0.03, 0.01, 0.003, 0.001, 0.0003, 0.0001]
+n_olds: [9, 49]
+k_warm_max: 64
+quantiles: [0.5, 0.9, 0.99, 0.999]   # controlled-surprise variants of the new point (same x, y = old predictive quantile)
+loc_functions: 32
