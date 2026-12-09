@@ -271,3 +271,18 @@ notebook 08's choice of arm.
   0.02 and the KL after 1 warm loop from 2.6 to 0.1, but plateau at a drift of 0.02 and cost 0.05 nats. belief does
   not help; twoway diverges sequentially.
 - GPU idle since 12:23. `decide` for eval_solver, foldmode and eval_foldmode is left to the user.
+
+## 2026-12-09 13:40 — Contraction first: C1/C2 implemented and launched
+
+- **User decisions:**
+  - L = 2 blocks per loop, d_model 128.
+  - An implicit marker, `resbias`: each key's attention is biased by that token's last relative change; it is
+    self-erasing at the fixed point. The `flag` arm is dropped.
+- **Code** (56bfad4, 2d84f00, 0fd0f12):
+  - `experimental/contract.py`: LoopedPFN (no decoder, read-only queries, linear head) and ContractTrainer
+    (multi-K readout);
+  - `tasks/eval_contract.py`;
+  - tests: the fixed point is invariant under the bias, warm = cold.
+- **Pre-registered:** notebooks 14 (training) and 15 (C1/C2 decision rules, contraction-first GO).
+- **Launched** 13:36 on ulysses (three concurrent pilot sweeps `contract/pilot_20261209-1336{12,14,17}`: final,
+  multik, multik_resbias). ETA about 04:00 on 2026-12-10; deadline 08:00. Direction D informed.
