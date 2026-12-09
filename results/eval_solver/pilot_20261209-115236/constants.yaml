@@ -1,0 +1,30 @@
+prior.lengthscale_range: '[0.01, 5.0]'
+prior.n_rff: 1024
+prior.name: rff_gp
+prior.outputscale_range: '[1.0, 2.0]'
+prior.y_scale: cdf
+seed: 0
+task.anderson_m: 5
+task.checkpoints.fixedpoint: foldin/pilot_20261207-194234/0/checkpoint.pt
+task.checkpoints.loop1: foldin/pilot_20261208-095449/0/checkpoint.pt
+task.checkpoints.loop1_short: foldin/pilot_20261208-095452/0/checkpoint.pt
+task.checkpoints.loop2: foldin/pilot_20261208-095454/0/checkpoint.pt
+task.checkpoints.loop3: foldin/pilot_20261208-095457/0/checkpoint.pt
+task.checkpoints.pfn: foldin/pilot_20261207-194224/0/checkpoint.pt
+task.curve_ks: '[1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96]'
+task.data_seed: 666000
+task.device: auto
+task.dims: '[1, 2, 3, 4]'
+task.k_max: 96
+task.k_target: 160
+task.k_warm_max: 64
+task.loc_functions: 32
+task.n_functions: 64
+task.n_max: 100
+task.n_olds: '[9, 49]'
+task.n_test: 100
+task.name: eval_solver
+task.ns: '[5, 20, 50, 100]'
+task.quantiles: '[0.5, 0.9, 0.99, 0.999]'
+task.solvers: '["picard", "anderson"]'
+task.tols: '[0.1, 0.03, 0.01, 0.003, 0.001, 0.0003, 0.0001]'

@@ -36,3 +36,9 @@ results/eval_loopenc/pilot_20261208-180401/tables/e1_cold__loop1.parquet
 results/eval_loopenc/pilot_20261208-180401/tables/e1_cold__loop1_short.parquet
 results/eval_loopenc/pilot_20261208-180401/tables/e1_cold__loop2.parquet
 results/eval_loopenc/pilot_20261208-180401/tables/e1_cold__loop3.parquet
+# 4.2 MB each, over the 2 MB hook limit: kept in runs/ on ulysses and here locally (log 2026-12-09_eval-solver §1)
+results/eval_solver/pilot_20261209-115236/tables/warm__fixedpoint.parquet
+results/eval_solver/pilot_20261209-115236/tables/warm__loop1.parquet
+results/eval_solver/pilot_20261209-115236/tables/warm__loop1_short.parquet
+results/eval_solver/pilot_20261209-115236/tables/warm__loop2.parquet
+results/eval_solver/pilot_20261209-115236/tables/warm__loop3.parquet
