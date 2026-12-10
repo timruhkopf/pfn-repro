@@ -11,3 +11,6 @@ spectral_qk: true
 marker: none          # none | resbias (the implicit, self-erasing marker: key bias beta_h * r_j)
 k_eval: 32            # context loops of forward() (validation)
 k_query_eval: 16      # query loops of forward()
+query_depth: null     # int: queries run exactly this many loops (training and readout); null: k_query / k_query_eval
+alpha_learn: false    # learn the damping alpha = sigmoid(a), initialised at `alpha`
+start: zero           # zero | learned (h0 = g(e)) | belief (h0 = g(e, query state at x_new against the old context))

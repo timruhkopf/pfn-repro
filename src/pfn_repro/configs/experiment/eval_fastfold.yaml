@@ -1,0 +1,12 @@
+# @package _global_
+# Compute and fold-in probes of round 2 (#9, notebook 18): eval_contract with each model's own query depth, the
+# per-token-max residual and predictive-change stopping rules. Checkpoints set at launch (scripts/fastfold_driver.sh):
+#   task.checkpoints='{pfn: ..., pfn_s1: ..., multik: ..., F0: ..., F1: ..., F2: ...}'
+defaults:
+  - eval_contract
+  - _self_
+task:
+  kq_conv: null                    # each model's own query depth (3 for round 2, 16 for multik)
+  kq_max: 16
+  query_ks: [1, 2, 3, 4, 8, 16]
+  seq_modes: [k1, k2, k4, tol0.01, rmax0.03, pc0.01]

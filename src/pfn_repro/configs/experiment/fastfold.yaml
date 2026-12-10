@@ -1,0 +1,12 @@
+# @package _global_
+# LoopedPFN round 2 (#9, notebooks 16-18): fixed query depth, learned damping, learned start. From scratch, same
+# prior, sizes, batch, steps and schedule as the C1/C2 arms (experiment contract, multi-K readouts). Arms are
+# command-line overrides (one detached sweep per arm, run concurrently):
+#   F0 fixq:    (defaults)                                         queries run exactly 3 loops; alpha = 0.5; zero start
+#   F1 alpha:   surrogate.alpha_learn=true                         + learned damping
+#   F2 belief:  surrogate.alpha_learn=true surrogate.start=belief  + learned start g(e, belief)
+defaults:
+  - contract
+  - _self_
+surrogate:
+  query_depth: 3          # 6 block applications per query = the pfn's 6 layers; task.trainer.k_query is unused

@@ -20,6 +20,15 @@ key j (beta_h learned, initialised at 0). Tokens that are still moving get atten
 every r_j = 0, all keys get the same bias and softmax removes it: the fixed points are exactly those of the
 unmarked map, only the path changes. A new token starts at r = 1 (from state 0), a converged context at r ~ 0.
 
+Round 2 (`fastfold`, notebook 17; notebook 16 motivated each):
+- `query_depth`: queries run exactly this many loops in training and readout (a weight-tied decoder of fixed
+  depth instead of a query fixed-point solve; the query solve overfitted at 32 loops, notebook 15);
+- `alpha_learn`: the damping alpha = sigmoid(a) is learned (initialised at `alpha`); alpha cannot be raised after
+  training (notebook 16 §4), so training has to choose it. The fixed points do not depend on alpha.
+- `start`: the state a token starts from. `zero` (as before), `learned` h0 = g(e), `belief` h0 = g(e, b), b the
+  (detached) query state at x_new against the old context (the model's prior guess there; b = 0 in a cold start).
+  g's output layer starts at zero, so every start begins as the zero start. Fixed points are unaffected.
+
 `ContractTrainer`: readout at several loop counts (lever 2). Per batch:
 - cold: one trajectory from zero, read out at the early K in `k_cold_early` (full backprop) and at
   K_conv ~ U{k_conv} (gradient through the last `bptt` loops);
@@ -96,11 +105,12 @@ class ContextState:
     r: torch.Tensor
     cache: list[tuple[torch.Tensor, torch.Tensor | None]] | None = None
     residual: torch.Tensor | None = None  # [B], ||f(h) - h|| / ||f(h)|| of the last loop
+    residual_max: torch.Tensor | None = None  # [B], max over tokens of ||f(h)_j - h_j|| / ||f(h)_j||
 
     def detach(self) -> "ContextState":
         c = None if self.cache is None else [(k.detach(), None if b is None else b.detach()) for k, b in self.cache]
         res = None if self.residual is None else self.residual.detach()
-        return ContextState(self.h.detach(), self.r.detach(), c, res)
+        return ContextState(self.h.detach(), self.r.detach(), c, res, self.residual_max)
 
 
 class LoopedPFN(nn.Module):
@@ -117,12 +127,32 @@ class LoopedPFN(nn.Module):
         marker: str = "none",
         k_eval: int = 32,
         k_query_eval: int = 16,
+        query_depth: int | None = None,
+        alpha_learn: bool = False,
+        start: str = "zero",
     ) -> None:
         super().__init__()
         if marker not in ("none", "resbias"):
             raise ValueError(marker)
-        self.max_x_dim, self.alpha, self.marker, self.n_heads = max_x_dim, alpha, marker, n_heads
-        self.k_eval, self.k_query_eval = k_eval, k_query_eval
+        if start not in ("zero", "learned", "belief"):
+            raise ValueError(start)
+        self.max_x_dim, self.marker, self.n_heads, self.start = max_x_dim, marker, n_heads, start
+        self.query_depth = query_depth
+        self.k_eval, self.k_query_eval = k_eval, query_depth or k_query_eval
+        self.alpha_learn = alpha_learn
+        if alpha_learn:
+            self.alpha_logit = nn.Parameter(torch.tensor(math.log(alpha / (1 - alpha))))
+        else:
+            self._alpha = alpha
+        if start != "zero":
+            self.g = nn.Sequential(
+                nn.LayerNorm(d_model * (2 if start == "belief" else 1)),
+                nn.Linear(d_model * (2 if start == "belief" else 1), d_ff),
+                nn.GELU(),
+                nn.Linear(d_ff, d_model),
+            )
+            nn.init.zeros_(self.g[-1].weight)
+            nn.init.zeros_(self.g[-1].bias)
         self.ctx_embed = nn.Linear(max_x_dim + 1, d_model)
         self.ctx_prelude = nn.Sequential(
             nn.LayerNorm(d_model), nn.Linear(d_model, d_ff), nn.GELU(), nn.Linear(d_ff, d_model)
@@ -142,6 +172,11 @@ class LoopedPFN(nn.Module):
     def n_loop(self) -> int:
         return len(self.blocks)
 
+    @property
+    def alpha(self):
+        """The damping: a float, or a 0-dim tensor when learned."""
+        return torch.sigmoid(self.alpha_logit) if self.alpha_learn else self._alpha
+
     # --- injections ----------------------------------------------------------------------------------
     def inject(self, x_train, y_train, n_features=None) -> torch.Tensor:
         t = self.ctx_embed(torch.cat([_features(x_train, self.max_x_dim, n_features), y_train.unsqueeze(-1)], -1))
@@ -152,15 +187,35 @@ class LoopedPFN(nn.Module):
         return t + self.q_prelude(t)
 
     # --- context ---------------------------------------------------------------------------------------
-    def init_state(self, e: torch.Tensor) -> ContextState:
-        """Cold start: every token at 0 and 'pending' (r = 1)."""
-        return ContextState(torch.zeros_like(e), e.new_ones(e.shape[:2]))
+    def start_state(self, e: torch.Tensor, b: torch.Tensor | None = None) -> torch.Tensor:
+        """The state new tokens start from: 0, g(e) or g(e, b) (b = 0 when there is no belief)."""
+        if self.start == "zero":
+            return torch.zeros_like(e)
+        if self.start == "learned":
+            return self.g(e)
+        return self.g(torch.cat([e, torch.zeros_like(e) if b is None else b], -1))
 
-    def append(self, s: ContextState, n_new: int) -> ContextState:
-        """Fold-in start: n_new tokens at state 0 and r = 1 after the old state (its r kept)."""
+    def init_state(self, e: torch.Tensor) -> ContextState:
+        """Cold start: every token at its start state and 'pending' (r = 1)."""
+        return ContextState(self.start_state(e), e.new_ones(e.shape[:2]))
+
+    def append(self, s: ContextState, new: "int | torch.Tensor", eq_new: torch.Tensor | None = None) -> ContextState:
+        """Fold-in start: the new tokens after the old state (its r kept), at their start state and r = 1.
+        new: the new tokens' injections e_new [B, k, D], or an int k (zero start only). eq_new: their query
+        injections (needed for the belief start: the query state at x_new against s's cache, detached)."""
         B, _, D = s.h.shape
-        h = torch.cat([s.h, s.h.new_zeros(B, n_new, D)], 1)
-        return ContextState(h, torch.cat([s.r, s.r.new_ones(B, n_new)], 1))
+        if isinstance(new, int):
+            if self.start != "zero":
+                raise ValueError("a learned start needs the new tokens' injections")
+            h0 = s.h.new_zeros(B, new, D)
+        else:
+            b = None
+            if self.start == "belief":
+                assert eq_new is not None, "the belief start needs the new tokens' query injections"
+                with torch.no_grad():
+                    b = self.query_hidden(s, eq_new, self.k_query_eval)
+            h0 = self.start_state(new, b)
+        return ContextState(torch.cat([s.h, h0], 1), torch.cat([s.r, s.r.new_ones(B, h0.shape[1])], 1))
 
     def _bias(self, layer: int, r: torch.Tensor) -> torch.Tensor | None:
         if self.marker == "none":
@@ -177,10 +232,13 @@ class LoopedPFN(nn.Module):
 
     def step(self, s: ContextState, e: torch.Tensor) -> ContextState:
         fh, cache = self.f(s, e)
-        res = (fh - s.h).flatten(1).norm(dim=1) / fh.flatten(1).norm(dim=1).clamp_min(1e-8)
-        h = (1 - self.alpha) * s.h + self.alpha * fh
+        d = fh - s.h
+        res = d.flatten(1).norm(dim=1) / fh.flatten(1).norm(dim=1).clamp_min(1e-8)
+        res_tok = (d.norm(dim=-1) / fh.norm(dim=-1).clamp_min(1e-8)).detach()
+        a = self.alpha
+        h = (1 - a) * s.h + a * fh
         r = ((h - s.h).norm(dim=-1) / h.norm(dim=-1).clamp_min(1e-8)).detach()
-        return ContextState(h, r, cache, res)
+        return ContextState(h, r, cache, res, res_tok.amax(1))
 
     def solve(self, e, s: ContextState, K: int, grad_last: int | None = None, readout_at=()):
         """K loops from s. grad_last: backpropagate only through the last `grad_last` loops (None: all).
@@ -204,7 +262,8 @@ class LoopedPFN(nn.Module):
         for blk, (kv, bias) in zip(self.blocks, cache, strict=True):
             u = blk(u, kv, bias)
         res = (u - hq).norm(dim=-1) / u.norm(dim=-1).clamp_min(1e-8)  # per query [B, Tq]
-        return (1 - self.alpha) * hq + self.alpha * u, res
+        a = self.alpha
+        return (1 - a) * hq + a * u, res
 
     def query_solve(
         self, s: ContextState, eq: torch.Tensor, K: int, tol: float | None = None, grad_last: int | None = None
@@ -212,6 +271,14 @@ class LoopedPFN(nn.Module):
         """Queries from 0 for K loops against the cache of the context's last loop (stops early once every query's
         residual < tol; grad_last: backpropagate only through the last `grad_last` loops).
         -> (logits [B, Tq, n_bins], loops run, last residual [B, Tq])."""
+        hq, loops, res = self._query_loops(s, eq, K, tol, grad_last)
+        return self.out_head(self.out_ln(hq)), loops, res
+
+    def query_hidden(self, s: ContextState, eq: torch.Tensor, K: int) -> torch.Tensor:
+        """The query states after K loops from 0 [B, Tq, D]."""
+        return self._query_loops(s, eq, K)[0]
+
+    def _query_loops(self, s, eq, K, tol=None, grad_last=None):
         assert s.cache is not None, "a query solve needs a context state produced by `step`"
         hq, res, loops = torch.zeros_like(eq), None, 0
         while loops < K:
@@ -223,7 +290,7 @@ class LoopedPFN(nn.Module):
             loops += 1
             if tol is not None and bool((res < tol).all()):
                 break
-        return self.out_head(self.out_ln(hq)), loops, res
+        return hq, loops, res
 
     def readout(self, s: ContextState, x_test, n_features=None, K_q: int | None = None) -> torch.Tensor:
         return self.query_solve(s, self.inject_query(x_test, n_features), K_q or self.k_query_eval)[0]
@@ -267,14 +334,15 @@ class ContractTrainer(PFNTrainer):
         s, states = m.solve(e, s0, K, grad_last=self.bptt, readout_at=set(early))
         q = lambda st, k, eq: m.query_solve(st, eq, k, grad_last=self.bptt)[0]  # noqa: E731
         eq_e = eq[:, : self.n_test_early]
-        return s, q(s, kq, eq), {k: q(states[k], max(2, min(k, kq)), eq_e) for k in early}
+        kq_early = (lambda k: kq) if m.query_depth else (lambda k: max(2, min(k, kq)))
+        return s, q(s, kq, eq), {k: q(states[k], kq_early(k), eq_e) for k in early}
 
     def forward(self, batch: dict) -> torch.Tensor:
         m: LoopedPFN = self.model  # type: ignore[assignment]
         x, y, xt, nf = batch["x_train"], batch["y_train"], batch["x_test"], batch["n_features"]
         n = x.shape[1]
         e, eq = m.inject(x, y, nf), m.inject_query(xt, nf)
-        kq = self._randint(*self.k_query)
+        kq = m.query_depth or self._randint(*self.k_query)
         k_c = self._randint(*self.k_conv)
         s_c, logits_c, early_c = self._readouts(m, e, m.init_state(e), self.k_cold_early, k_c, kq, eq)
         aux = dict(logits_cold=logits_c, early_cold=early_c, res_cold=s_c.residual, K_cold=float(k_c))
@@ -285,7 +353,13 @@ class ContractTrainer(PFNTrainer):
                 s_old, _ = m.solve(e_old, m.init_state(e_old), self._randint(*self.k_conv))
             k_w = self._randint(*self.k_conv)
             s_w, logits_w, early_w = self._readouts(
-                m, e, m.append(s_old.detach(), k_new), self.k_warm_early, k_w, kq, eq
+                m,
+                e,
+                m.append(s_old.detach(), e[:, n - k_new :], m.inject_query(x[:, n - k_new :], nf)),
+                self.k_warm_early,
+                k_w,
+                kq,
+                eq,
             )
             aux.update(logits_warm=logits_w, early_warm=early_w, res_warm=s_w.residual, K_warm=float(k_w))
             aux["kl"] = bar_kl(logits_c.detach(), logits_w).mean()
@@ -315,6 +389,7 @@ class ContractTrainer(PFNTrainer):
                 log[k] = a[k].float().mean()
         self._log = {k: float(v.detach().float().item()) if torch.is_tensor(v) else float(v) for k, v in log.items()}
         self._log.update({k: a[k] for k in ("K_cold", "K_warm") if k in a})
+        self._log["alpha"] = float(torch.as_tensor(self.model.alpha).detach())
         return total
 
     @property

@@ -26,7 +26,19 @@ Tables (one per model where it says so):
                most k_warm_max); kl_cold = KL(cold converged solve of the same first t points || sequential);
                kl_ref = KL(order A || this order) when both hold the same set (t = n_max); loops = mean warm loops
                per insertion up to t.
+  coldpc__<m>  (d, n, function, k, res, res_max, pchange_max, pchange_mean, kl_conv_mean, kl_conv_q95, nll): the cold
+               solve read out after every context loop k with the model's query depth (`kq_conv`): res_max = the
+               per-token maximum residual; pchange = KL(readout after k - 1 || after k) over the test queries (k = 1:
+               against the readout after loop 1 itself, i.e. inf); kl_conv = KL(converged || readout after k).
   ref          (model, d, n, function, nll): plain reference models (the PFN).
+
+Round 2 (notebook 18): `kq_conv: null` uses each model's own query depth (`LoopedPFN.k_query_eval`, the trained
+fixed depth when `query_depth` is set). A fixed-depth model's queries in `stop` run that depth (no query residual
+stopping). `stop` and `warm_stop` carry a `rule`: `res` (whole-state residual), `resmax` (per-token maximum) and,
+in warm_stop, `pchange` (max over the test queries of KL(readout after k - 1 || after k); k = 1 compares with the
+old predictive). warm adds res_max, kl_q95 (95% quantile over queries of the KL to the target), pchange_max and
+pchange_mean. seq modes: `k<K>`, `tol<tol>` (residual), `rmax<tol>` (per-token maximum), `pc<tol>` (pchange_max).
+New tokens start at the model's start state (`LoopedPFN.append` with their injections).
   checkpoints  (model, path, step, sweep_id, git_commit, n_params, n_loop_layers, marker)
 """
 
@@ -73,6 +85,17 @@ def resid(s: ContextState) -> torch.Tensor:
     return s.residual
 
 
+def resid_max(s: ContextState) -> torch.Tensor:
+    assert s.residual_max is not None, "a state produced by `step`"
+    return s.residual_max
+
+
+def kl_stats(p: torch.Tensor, q: torch.Tensor) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """KL(p || q) over the test points [B, T] -> (mean, 95% quantile, max) per function."""
+    kl = bar_kl(p, q).float()
+    return kl.mean(-1).cpu().numpy(), kl.quantile(0.95, dim=-1).cpu().numpy(), kl.amax(-1).cpu().numpy()
+
+
 def first_below_q(res: np.ndarray, tol: float) -> np.ndarray:
     """res [K, B, T] -> index (0-based loop) of the first residual < tol per (B, T), K - 1 if never."""
     hit = res < tol
@@ -80,19 +103,47 @@ def first_below_q(res: np.ndarray, tol: float) -> np.ndarray:
 
 
 @torch.no_grad()
-def cold(name, m: LoopedPFN, sets, ns, k_max, curve_ks, query_ks, kq_max, tols, k_target):
-    curve, stop = [], []
+def cold(name, m: LoopedPFN, sets, ns, k_max, curve_ks, query_ks, kq_max, tols, k_target, kq_conv):
+    curve, stop, cpc = [], [], []
     for d, ((x, y, xt, yt), nf) in sets.items():
         fn = np.arange(len(x))
         for n in ns:
             e = m.inject(x[:, :n], y[:, :n], nf)
             sc = converge(m, e, m.init_state(e), k_target)
-            nll_conv = query_traj(m, sc, xt, yt, nf, kq_max)[0][-1].mean(-1)
-            s, R, QN, QR = m.init_state(e), [], {}, {}
+            p_conv = predict(m, sc, xt, nf, kq_conv)
+            nll_conv = (
+                fn_nll(m, p_conv, yt).cpu().numpy()
+                if m.query_depth
+                else query_traj(m, sc, xt, yt, nf, kq_max)[0][-1].mean(-1)
+            )
+            s, R, RM, QN, QR, prev = m.init_state(e), [], [], {}, {}, None
             for k in range(1, k_max + 1):
                 s = m.step(s, e)
                 R.append(resid(s).cpu().numpy())
+                RM.append(resid_max(s).cpu().numpy())
                 QN[k], QR[k] = query_traj(m, s, xt, yt, nf, kq_max)
+                p = predict(m, s, xt, nf, kq_conv)
+                pc_mean, _, pc_max = kl_stats(prev, p) if prev is not None else (np.full(len(fn), np.inf),) * 3
+                kl_mean, kl_q95, _ = kl_stats(p_conv, p)
+                prev = p
+                cpc.append(
+                    pd.DataFrame(
+                        dict(
+                            model=name,
+                            d=d,
+                            n=n,
+                            function=fn,
+                            k=k,
+                            res=R[-1],
+                            res_max=RM[-1],
+                            pchange_max=pc_max,
+                            pchange_mean=pc_mean,
+                            kl_conv_mean=kl_mean,
+                            kl_conv_q95=kl_q95,
+                            nll=fn_nll(m, p, yt).cpu().numpy(),
+                        )
+                    )
+                )
                 if k in curve_ks:
                     for kq in query_ks:
                         curve.append(
@@ -105,36 +156,41 @@ def cold(name, m: LoopedPFN, sets, ns, k_max, curve_ks, query_ks, kq_max, tols, 
                                     k=k,
                                     kq=kq,
                                     ctx_residual=R[-1],
+                                    ctx_res_max=RM[-1],
                                     q_residual=QR[k][kq - 1].mean(-1),
                                     nll=QN[k][kq - 1].mean(-1),
                                 )
                             )
                         )
-            R = np.stack(R)
-            for tol in tols:
-                ks = first_below(R, tol, k_max)
-                nll, kqs = np.empty(len(fn)), np.empty(len(fn))
-                for b, kk in enumerate(ks):
-                    j = first_below_q(QR[int(kk)][:, b : b + 1], tol)[0]  # [T]
-                    nll[b] = QN[int(kk)][j, b, np.arange(len(j))].mean()
-                    kqs[b] = (j + 1).mean()
-                stop.append(
-                    pd.DataFrame(
-                        dict(
-                            model=name,
-                            tol=tol,
-                            d=d,
-                            n=n,
-                            function=fn,
-                            k_stop=ks,
-                            kq_stop=kqs,
-                            nll=nll,
-                            nll_conv=nll_conv,
-                            conv_residual=resid(sc).cpu().numpy(),
+            for rule, RR in (("res", np.stack(R)), ("resmax", np.stack(RM))):
+                for tol in tols:
+                    ks = first_below(RR, tol, k_max)
+                    nll, kqs = np.empty(len(fn)), np.empty(len(fn))
+                    for b, kk in enumerate(ks):
+                        if m.query_depth:  # fixed depth: no query stopping
+                            j = np.full(QR[int(kk)].shape[-1], m.query_depth - 1)
+                        else:
+                            j = first_below_q(QR[int(kk)][:, b : b + 1], tol)[0]  # [T]
+                        nll[b] = QN[int(kk)][j, b, np.arange(len(j))].mean()
+                        kqs[b] = (j + 1).mean()
+                    stop.append(
+                        pd.DataFrame(
+                            dict(
+                                model=name,
+                                rule=rule,
+                                tol=tol,
+                                d=d,
+                                n=n,
+                                function=fn,
+                                k_stop=ks,
+                                kq_stop=kqs,
+                                nll=nll,
+                                nll_conv=nll_conv,
+                                conv_residual=resid(sc).cpu().numpy(),
+                            )
                         )
                     )
-                )
-    return curve, stop
+    return curve, stop, cpc
 
 
 @torch.no_grad()
@@ -157,15 +213,25 @@ def warm_and_locality(name, m: LoopedPFN, sets, n_olds, k_warm_max, k_target, kq
                 s_t = converge(m, e, m.init_state(e), k_target)
                 target = predict(m, s_t, xt, nf, kq_conv)
                 shift = bar_kl(target, old_pred).mean(-1).cpu().numpy()
-                s = m.append(s_old, 1)
+                s = m.append(s_old, e[:, -1:], m.inject_query(x_new, nf))
                 # k = 0: the appended state has no cache yet; one loop's keys are needed to read it, so k = 0 is
                 # reported as the old predictive (what the queries read before any fold-in loop)
-                KL, R = [bar_kl(target, old_pred).mean(-1).cpu().numpy()], []
+                kl0 = kl_stats(target, old_pred)
+                KL, KQ, R, RM, PCM, PCA, prev = [kl0[0]], [kl0[1]], [], [], [], [], old_pred
                 for _ in range(k_warm_max):
                     s = m.step(s, e)
-                    KL.append(bar_kl(target, predict(m, s, xt, nf, kq_conv)).mean(-1).cpu().numpy())
+                    p = predict(m, s, xt, nf, kq_conv)
+                    kl_mean, kl_q95, _ = kl_stats(target, p)
+                    pc_mean, _, pc_max = kl_stats(prev, p)
+                    prev = p
+                    KL.append(kl_mean)
+                    KQ.append(kl_q95)
+                    PCM.append(pc_max)
+                    PCA.append(pc_mean)
                     R.append(resid(s).cpu().numpy())
-                KL, R = np.stack(KL), np.stack(R)
+                    RM.append(resid_max(s).cpu().numpy())
+                KL, KQ, R, RM, PCM, PCA = map(np.stack, (KL, KQ, R, RM, PCM, PCA))
+                nan = np.full(len(fn), np.nan)
                 for k in range(k_warm_max + 1):
                     warm.append(
                         pd.DataFrame(
@@ -176,31 +242,38 @@ def warm_and_locality(name, m: LoopedPFN, sets, n_olds, k_warm_max, k_target, kq
                                 variant=variant,
                                 function=fn,
                                 k=k,
-                                residual=R[k - 1] if k > 0 else np.nan,
+                                residual=R[k - 1] if k > 0 else nan,
+                                res_max=RM[k - 1] if k > 0 else nan,
+                                pchange_max=PCM[k - 1] if k > 0 else nan,
+                                pchange_mean=PCA[k - 1] if k > 0 else nan,
                                 kl=KL[k],
+                                kl_q95=KQ[k],
                                 surprise=surprise,
                                 shift=shift,
                             )
                         )
                     )
-                for tol in tols:
-                    ks = first_below(R, tol, k_warm_max)
-                    wstop.append(
-                        pd.DataFrame(
-                            dict(
-                                model=name,
-                                tol=tol,
-                                d=d,
-                                n_old=n_old,
-                                variant=variant,
-                                function=fn,
-                                k_stop=ks,
-                                kl=KL[ks, fn],
-                                surprise=surprise,
-                                shift=shift,
+                for rule, RR in (("res", R), ("resmax", RM), ("pchange", PCM)):
+                    for tol in tols:
+                        ks = first_below(RR, tol, k_warm_max)
+                        wstop.append(
+                            pd.DataFrame(
+                                dict(
+                                    model=name,
+                                    rule=rule,
+                                    tol=tol,
+                                    d=d,
+                                    n_old=n_old,
+                                    variant=variant,
+                                    function=fn,
+                                    k_stop=ks,
+                                    kl=KL[ks, fn],
+                                    kl_q95=KQ[ks, fn],
+                                    surprise=surprise,
+                                    shift=shift,
+                                )
                             )
                         )
-                    )
                 nl = min(loc_functions, len(x))
                 h_old, h_new = s_old.h[:nl], s_t.h[:nl, :n_old]
                 disp = (h_new - h_old).norm(dim=-1)
@@ -236,19 +309,22 @@ def seq(name, m: LoopedPFN, sets, modes, ts, k_target, k_warm_max, kq_conv, seed
         cold_pred = {}
         for t in ts:
             cold_pred[t] = predict(m, converge(m, e_all[:, :t], m.init_state(e_all[:, :t]), k_target), xt, nf, kq_conv)
+        eq_all = m.inject_query(x, nf)
         for mode in modes:
             ref = {}
             for oname, perm in orders.items():
-                e = e_all[:, perm.to(e_all.device)]
+                e, eqp = e_all[:, perm.to(e_all.device)], eq_all[:, perm.to(e_all.device)]
                 s = converge(m, e[:, :1], m.init_state(e[:, :1]), k_target)
                 loops = np.zeros(len(x))
                 for t in range(2, n_max + 1):
-                    s = m.append(s, 1)
+                    prev = predict(m, s, xt, nf, kq_conv) if mode.startswith("pc") else None
+                    s = m.append(s, e[:, t - 1 : t], eqp[:, t - 1 : t])
                     if mode.startswith("k"):
                         s = converge(m, e[:, :t], s, int(mode[1:]))
                         loops += int(mode[1:])
-                    else:  # residual stopping per function: loop until every function's residual < tol
-                        tol, done = float(mode[3:]), torch.zeros(len(x), dtype=torch.bool, device=e.device)
+                    else:  # stopping per function: loop until every function's criterion < tol
+                        kind = next(k for k in ("tol", "rmax", "pc") if mode.startswith(k))
+                        tol, done = float(mode[len(kind) :]), torch.zeros(len(x), dtype=torch.bool, device=e.device)
                         for _ in range(k_warm_max):
                             s_n = m.step(s, e[:, :t])
                             keep = done.view(-1, 1, 1)  # functions already below tol keep their state
@@ -259,7 +335,16 @@ def seq(name, m: LoopedPFN, sets, modes, ts, k_target, k_warm_max, kq_conv, seed
                                 s_n.residual,
                             )
                             loops += (~done).cpu().numpy()
-                            done = done | (resid(s_n) < tol)
+                            if kind == "tol":
+                                crit = resid(s_n)
+                            elif kind == "rmax":
+                                crit = resid_max(s_n)
+                            else:  # the queries read s_n's cache: the readout after this loop
+                                assert prev is not None
+                                p = predict(m, s_n, xt, nf, kq_conv)
+                                crit = bar_kl(prev, p).amax(-1)
+                                prev = torch.where(done.view(-1, 1, 1), prev, p)
+                            done = done | (crit < tol)
                             if bool(done.all()):
                                 break
                         # the cache must be the final states': one more read-only pass is not counted as a loop
@@ -321,6 +406,9 @@ def eval_contract(cfg: DictConfig, run: Run) -> float:
                 n_params=sum(p.numel() for p in model.parameters()),
                 n_loop_layers=model.n_loop if lp else np.nan,
                 marker=model.marker if lp else None,
+                query_depth=model.query_depth if lp else None,
+                start=model.start if lp else None,
+                alpha=float(torch.as_tensor(model.alpha).detach()) if lp else np.nan,
             )
         )
         print(f"{name}: {records[-1]}", flush=True)
@@ -331,7 +419,8 @@ def eval_contract(cfg: DictConfig, run: Run) -> float:
                         nll = fn_nll(model, model(x[:, :n], y[:, :n], xt, n_features=nf), yt).cpu().numpy()
                         refs.append(pd.DataFrame(dict(model=name, d=d, n=n, function=np.arange(len(x)), nll=nll)))
             continue
-        curve, stop = cold(
+        kq_conv = t.kq_conv or model.k_query_eval
+        curve, stop, cpc = cold(
             name,
             model,
             sets,
@@ -342,6 +431,7 @@ def eval_contract(cfg: DictConfig, run: Run) -> float:
             t.kq_max,
             list(t.tols),
             t.k_target,
+            kq_conv,
         )
         warm, wstop, loc = warm_and_locality(
             name,
@@ -350,15 +440,16 @@ def eval_contract(cfg: DictConfig, run: Run) -> float:
             list(t.n_olds),
             t.k_warm_max,
             t.k_target,
-            t.kq_conv,
+            kq_conv,
             list(t.quantiles),
             list(t.tols),
             t.loc_functions,
         )
-        sq = seq(name, model, sets, list(t.seq_modes), list(t.seq_ts), t.k_target, t.k_warm_max, t.kq_conv, cfg.seed)
+        sq = seq(name, model, sets, list(t.seq_modes), list(t.seq_ts), t.k_target, t.k_warm_max, kq_conv, cfg.seed)
         for kind, rows in (
             ("curve", curve),
             ("stop", stop),
+            ("coldpc", cpc),
             ("warm", warm),
             ("warm_stop", wstop),
             ("locality", loc),
@@ -366,7 +457,7 @@ def eval_contract(cfg: DictConfig, run: Run) -> float:
         ):
             run.log_table(f"{kind}__{name}", pd.concat(rows, ignore_index=True))
         st = pd.concat(stop, ignore_index=True)
-        s = st[st.tol == 1e-2]
+        s = st[(st.tol == 1e-2) & (st.rule == "res")]
         summary[f"{name}/nll_conv"] = float(s.nll_conv.mean())
         summary[f"{name}/ctx_loops_tol1e-2"] = float(s.k_stop.mean())
         summary[f"{name}/dnll_tol1e-2"] = float((s.nll - s.nll_conv).mean())

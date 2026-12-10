@@ -357,3 +357,14 @@ notebook 08's choice of arm.
   - **The warm start matters a great deal.** KL after 1 loop: 0.07 warm vs 2.7 cold.
   - **Belief and injection starts are worse zero-shot.**
   - **Calibration defect:** a surprising neighbour broadens the predictive at a noise-free data point.
+
+## 2026-12-10 14:40 — Round 2 prepared (`fastfold`, `eval_fastfold`, notebooks 17 and 18)
+
+- Asked by the user: prepare the next round from notebook 16 and run it once the GPU is free.
+- Defaults I chose (the user had not decided): queries at a fixed depth of 3 loops (the pfn's 6 layers per query);
+  a nested ladder F0 (fixed depth) → F1 (+ learned α) → F2 (+ learned start g(e, belief)); 100k steps, seed 0.
+- Model: `LoopedPFN(query_depth, alpha_learn, start)`; defaults reproduce the C1/C2 models, so their checkpoints
+  load unchanged.
+- Eval: `coldpc` table, per-token-max residual and predictive-change stopping rules in `eval_contract`.
+- Pre-registered in notebooks 17 and 18; CPU checks in `2026-12-10_fastfold` §1. Launch is left to
+  `scripts/fastfold_driver.sh`, which waits for an idle GPU on ulysses (another session's job is on it).
