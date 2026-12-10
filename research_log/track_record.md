@@ -325,3 +325,22 @@ notebook 08's choice of arm.
 | pfn layer 3 | 0.54 | — |
 | multik after 4 loops | — | 0.58 |
 | final | 1.25 (pfn, unread output) | 0.54 |
+
+## 2026-12-10 10:45 — Scratch: loop diagnostics and probe v2 (`scripts/loop_diagnostics.py`, `scripts/probe_tokens_y.py`)
+
+- **Query rollout** (converged context, n = 50, NLL by query loops 4 / 8 / 12 / 16 / 32; pfn −4.69):
+
+| model | 4 | 8 | 12 | 16 | 32 |
+|---|---|---|---|---|---|
+| final | −1.91 | −4.56 | −4.76 | −4.77 | −3.98 |
+| multik | −4.30 | −4.42 | −4.44 | −4.41 | −4.19 |
+
+- **Warm n_old 49, natural points:**
+  - 68% of the queries barely need to change (shift < 1e-3). For multik they are within 0.04 nats of the target
+    after 1 loop and 0.01 after 2.
+  - The 2% of queries with shift > 0.1 need about 8–16 loops.
+  - The per-token maximum residual is the new token's own residual for all 32 loops.
+- **Probe v2:**
+  - y_i decodes from converged tokens with RMSE 0.008–0.01 (0.002–0.003 from the input).
+  - The model's own predictive at its data points: NLL −4.88 (pfn), −4.48 (multik). The bar resolution floor is
+    −6.91 (noise-free prior).
