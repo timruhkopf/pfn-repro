@@ -1,0 +1,1 @@
+{"member": 0, "overrides": ["experiment=eval_contract", "task.checkpoints={pfn: foldin/pilot_20261207-194224/0/checkpoint.pt, pfn_s1: foldin/pilot_20261207-194227/0/checkpoint.pt, final: contract/pilot_20261209-133612/0/checkpoint.pt, multik: contract/pilot_20261209-133614/0/checkpoint.pt, multik_resbias: contract/pilot_20261209-133617/0/checkpoint.pt}"]}

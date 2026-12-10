@@ -49,3 +49,7 @@ results/eval_foldmode/pilot_20261209-120916/tables/e1_cold__loop2_belief.parquet
 results/eval_foldmode/pilot_20261209-120916/tables/e1_cold__loop2_cold.parquet
 results/eval_foldmode/pilot_20261209-120916/tables/e1_cold__loop2.parquet
 results/eval_foldmode/pilot_20261209-120916/tables/e1_cold__loop2_twoway.parquet
+# over the 2 MB hook limit: kept in runs/ on ulysses and here locally (log 2026-12-09_eval-contract §1)
+results/eval_contract/pilot_20261210-042300/tables/warm__final.parquet
+results/eval_contract/pilot_20261210-042300/tables/warm__multik.parquet
+results/eval_contract/pilot_20261210-042300/tables/warm__multik_resbias.parquet

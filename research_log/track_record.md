@@ -296,3 +296,15 @@ notebook 08's choice of arm.
 - **Found:** the reference pfn trained for 167k steps, not 100k. Correction in the contract log; at matched steps the
   arms' validation NLL equals the pfn's.
 - The training sweeps continue; ETA about 04:30–05:00.
+
+## 2026-12-10 08:50 — C1/C2 evaluated (notebook 15): INCONCLUSIVE, query-side solver overfitting found
+
+- `eval_contract/pilot_20261210-042300` (snapshot, notebook 15, log §1). The mechanical verdict is INCONCLUSIVE:
+  the seed null of 0.063 is above 0.05.
+- All arms are 0.3–0.45 nats worse with converged (32) query loops than with 8. Their query solve overfits the
+  trained K_q of 8–16, which confounds nll_conv, C_ctx and the accuracy Δs.
+- **Robust:**
+  - multi-K cuts the warm floor from 18 to 11 loops and the KL after 1 warm loop from 1.9 to 0.04;
+  - drift is 10–20× lower at a fixed number of warm loops;
+  - resbias improves only the first warm loop.
+- GPU free since 04:36; Direction D informed.

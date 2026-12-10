@@ -1,0 +1,23 @@
+# @package _global_
+# Contraction first (#9, docs/design/foldin_operator.md "Contraction first", notebook 14): LoopedPFN from scratch
+# with ContractTrainer. Arms are command-line overrides (one detached sweep per arm, run concurrently):
+#   C1 multi-K readout:   (defaults)
+#   C1 final-only:        task.trainer.k_cold_early=[] task.trainer.k_warm_early=[]
+#   C2 residual bias:     surrogate.marker=resbias (on the C1 winner)
+# Same prior, sizes, batch, steps and learning-rate schedule as the reference pfn (experiment foldin).
+defaults:
+  - foldin
+  - override /surrogate: looped
+  - _self_
+task:
+  trainer_cls: pfn_repro.experimental.contract.ContractTrainer
+  trainer:
+    k_conv: [16, 32]
+    k_cold_early: [2, 4, 8]
+    k_warm_early: [1, 2, 4, 8]
+    k_query: [8, 16]
+    max_new: 4
+    bptt: 5
+    lam_kl: 1.0
+    fold_in: true
+    n_test_early: 64     # test points of the early readouts (memory); the converged readouts use all n_test

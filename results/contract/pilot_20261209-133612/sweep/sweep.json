@@ -1,0 +1,24 @@
+{
+ "id": "pilot_20261209-133612",
+ "experiment": "contract",
+ "stage": "pilot",
+ "kind": "grid",
+ "command": "just sweep detached pilot experiment=contract task.trainer.deadline=2026-12-10T08:00 seed=0 'task.trainer.k_cold_early=[]' 'task.trainer.k_warm_early=[]'",
+ "overrides": [
+  "experiment=contract",
+  "task.trainer.deadline=2026-12-10T08:00",
+  "seed=0",
+  "task.trainer.k_cold_early=[]",
+  "task.trainer.k_warm_early=[]"
+ ],
+ "backend": "detached",
+ "commit": "0fd0f12277767a52316d69b55008782de9924e6c",
+ "branch": "HEAD",
+ "tag": "sweep/contract/pilot_20261209-133612",
+ "allow_dirty": false,
+ "dirty_paths": [],
+ "editable_dependencies": {},
+ "host": "ulysses",
+ "created": "2026-12-09T13:36:12",
+ "n_members": 1
+}

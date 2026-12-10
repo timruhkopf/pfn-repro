@@ -1,0 +1,32 @@
+prior.lengthscale_range: '[0.01, 5.0]'
+prior.n_rff: 1024
+prior.name: rff_gp
+prior.outputscale_range: '[1.0, 2.0]'
+prior.y_scale: cdf
+seed: 0
+task.checkpoints.final: contract/pilot_20261209-133612/0/checkpoint.pt
+task.checkpoints.multik: contract/pilot_20261209-133614/0/checkpoint.pt
+task.checkpoints.multik_resbias: contract/pilot_20261209-133617/0/checkpoint.pt
+task.checkpoints.pfn: foldin/pilot_20261207-194224/0/checkpoint.pt
+task.checkpoints.pfn_s1: foldin/pilot_20261207-194227/0/checkpoint.pt
+task.curve_ks: '[1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64]'
+task.data_seed: 666000
+task.device: auto
+task.dims: '[1, 2, 3, 4]'
+task.k_max: 64
+task.k_target: 160
+task.k_warm_max: 64
+task.kq_conv: 32
+task.kq_max: 32
+task.loc_functions: 32
+task.n_functions: 64
+task.n_max: 100
+task.n_olds: '[9, 49]'
+task.n_test: 100
+task.name: eval_contract
+task.ns: '[5, 20, 50, 100]'
+task.quantiles: '[0.5, 0.9, 0.99, 0.999]'
+task.query_ks: '[1, 2, 4, 8, 16, 32]'
+task.seq_modes: '["k1", "k2", "k4", "k8", "tol0.01"]'
+task.seq_ts: '[20, 100]'
+task.tols: '[0.1, 0.03, 0.01, 0.003, 0.001, 0.0003, 0.0001]'
