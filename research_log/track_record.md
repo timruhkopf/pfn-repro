@@ -308,3 +308,20 @@ notebook 08's choice of arm.
   - drift is 10–20× lower at a fixed number of warm loops;
   - resbias improves only the first warm loop.
 - GPU free since 04:36; Direction D informed.
+
+## 2026-12-10 09:40 — Scratch probe: what do context tokens hold? (`scripts/probe_tokens.py`, run on ulysses at 2d84f00..0fd0f12 code)
+
+- **Setup.**
+  - 2-hidden-layer MLP probes on context-token states.
+  - Probe sets: 4 d × 12 batches × 64 functions, n ∈ {10, 50}, prior seed 777 000. Test: seed 888 000.
+  - Models: pfn and multik (`contract/pilot_20261209-133614`).
+- **Own location x_i:** R² ≥ 0.98 at every stage of multik, and in the pfn up to layer 3.
+  - The pfn's output after its last layer (read by no query) drops to 0.88 at d = 4.
+- **Own posterior predictive at x_i** (the model's own query readout), KL(own ‖ probe). KL(own ‖ uniform) is 4.1–4.4.
+
+| state | pfn | multik |
+|---|---|---|
+| input embedding | 0.77 | 0.81 |
+| pfn layer 3 | 0.54 | — |
+| multik after 4 loops | — | 0.58 |
+| final | 1.25 (pfn, unread output) | 0.54 |
