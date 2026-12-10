@@ -344,3 +344,16 @@ notebook 08's choice of arm.
   - y_i decodes from converged tokens with RMSE 0.008–0.01 (0.002–0.003 from the input).
   - The model's own predictive at its data points: NLL −4.88 (pfn), −4.48 (multik). The bar resolution floor is
     −6.91 (noise-free prior).
+
+## 2026-12-10 11:20 — Exploratory notebook 16 (loop dynamics of the C1/C2 arms)
+
+- `notebooks/16_2026-12-10_loop_dynamics.ipynb`: computed on CPU from the contract checkpoints (16 functions per d);
+  not pre-registered.
+- Findings (its "Reading" cell):
+  - **Predictive-based stopping tracks surprise.** multik, n_old 49: 7.5 → 32 loops from natural to q0.999 points,
+    while the residual needs 10–15 at any surprise.
+  - **Damping cannot be raised at inference.** At α ≥ 0.7 the solve diverges: the trained f is not a contraction
+    on its own.
+  - **The warm start matters a great deal.** KL after 1 loop: 0.07 warm vs 2.7 cold.
+  - **Belief and injection starts are worse zero-shot.**
+  - **Calibration defect:** a surprising neighbour broadens the predictive at a noise-free data point.
