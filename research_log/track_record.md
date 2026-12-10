@@ -358,7 +358,7 @@ notebook 08's choice of arm.
   - **Belief and injection starts are worse zero-shot.**
   - **Calibration defect:** a surprising neighbour broadens the predictive at a noise-free data point.
 
-## 2026-12-10 14:40 — Round 2 prepared (`fastfold`, `eval_fastfold`, notebooks 17 and 18)
+## 2026-12-10 14:00 — Round 2 prepared (`fastfold`, `eval_fastfold`, notebooks 17 and 18)
 
 - Asked by the user: prepare the next round from notebook 16 and run it once the GPU is free.
 - Defaults I chose (the user had not decided): queries at a fixed depth of 3 loops (the pfn's 6 layers per query);
@@ -368,3 +368,5 @@ notebook 08's choice of arm.
 - Eval: `coldpc` table, per-token-max residual and predictive-change stopping rules in `eval_contract`.
 - Pre-registered in notebooks 17 and 18; CPU checks in `2026-12-10_fastfold` §1. Launch is left to
   `scripts/fastfold_driver.sh`, which waits for an idle GPU on ulysses (another session's job is on it).
+- Driver started on ulysses 14:01 (PID 2647248, `~/fastfold_driver.log`), code c2ddd43; waiting for the other
+  session's GPU jobs. The other session was told.
