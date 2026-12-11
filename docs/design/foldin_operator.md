@@ -1,5 +1,8 @@
 # Fold-in operators for PFNs: design notes
 
+> **Status (2026-12-11): closed.** The avenue is not continued. What we learned: "Outcome" at the end of this
+> document.
+
 Dec 7, 2026 · @Tim
 
 ## Problem: a standard PFN has no single decodable context state
@@ -825,3 +828,77 @@ picks the final-only readout, C2 is re-run on it.
   the neighbourhood of the new evidence.
 - **notebook 12** (fold-mode ablation, running): whether fold-in training speeds up warm updates, and whether the
   `belief` start helps. It does not affect the decision to drop the decoder.
+
+## Outcome (2026-12-11): what we learned, and why the avenue is closed
+
+**Decision (the user, 2026-12-11).** Not continued. Round 2 (`fastfold`) was stopped at about 85k of 100k
+steps. Its 80k checkpoints are kept, but it was not evaluated.
+
+**What held up (the mechanics).**
+- A looped, weight-tied stack has a unique fixed point per context. A warm fold-in reaches the cold solve's
+  answer, and chained fold-ins are path-independent (pilot E1; `tests/test_contract.py`).
+- The compute a fold-in needs tracks the new point's surprise, on top of a floor set by the contraction rate
+  (notebooks 13 and 16).
+- Updates are local-ish: the nearest 20% of tokens carry about 40% of the displacement (notebook 15).
+- Training on early readouts makes the map contract much faster: a warm floor of 11 instead of 18 loops, and
+  KL after one warm loop of 0.039 instead of 1.86 (notebook 15).
+- The context tokens already encode their location (R² >= 0.98) and their observed y; no explicit local-belief
+  training is needed (`scripts/probe_tokens*.py`).
+
+**What did not.**
+- **Cost.** At n <= 100 a fold-in costs about as many block applications as a pfn forward pass, often more. No
+  looped model beat the 6-layer pfn at <= 12 block applications (notebook 13). Anderson acceleration was not
+  useful.
+- **Coherence.** The fixed point's path independence is not the martingale property. The pfn is already coherent
+  for single updates at small n. A martingale fine-tune made it worse (notebooks 09 and 10).
+- **Certificate.** The fixed-point residual measures how far the solver still has to go, not epistemic error
+  (notebook 10).
+- **Fold-in fine-tuning of a slow map.** Fine-tuning loop2 with fold-in terms gave faster warm updates, but it
+  plateaued in drift and lost accuracy (notebook 12).
+- **The residual-bias marker.** It does not help. Its learned weights were all negative: the model discounts
+  tokens that are still changing (notebook 15).
+
+**The baseline we were missing: no update at all** (snapshot `results/eval_contract/pilot_20261210-042300`,
+table `warm__multik`, recomputed 2026-12-11). Fold-ins should be compared with keeping the old predictive. Its
+error is the shift the new point causes, and for an unsurprising point that shift is small.
+
+Median KL(converged target ‖ readout after k warm loops); k = 0 is the old predictive:
+
+| n_old | point | k = 0 | k = 1 | k = 2 | k = 4 | k = 8 |
+|---|---|---|---|---|---|---|
+| 9 | natural | 0.050 | 0.172 | 0.072 | 0.037 | 0.013 |
+| 9 | q0.999 | 1.144 | 0.365 | 0.195 | 0.126 | 0.048 |
+| 49 | natural | 0.0023 | 0.039 | 0.016 | 0.0077 | 0.0023 |
+| 49 | q0.999 | 0.092 | 0.100 | 0.063 | 0.044 | 0.028 |
+
+- One warm loop is worse than no update in 95% of natural fold-ins at n_old 49 and in 74% at n_old 9.
+- For q0.999 points the share is 38% and 17%.
+- For unsurprising points, most of the warm floor is spent undoing the disturbance of the half-formed new token,
+  which every other token reads at once.
+- The earlier "warm 0.07 vs cold 2.7 after one loop" comparison was misleading: the cold number measures
+  rebuilding the whole context.
+
+**Round 2, interim** (training logs only, mean of logged values over steps 65k–70k; not the pre-registered
+evaluation):
+- Training moves the damping from 0.5 to about 0.71 (0.725 in F1 and 0.706 in F2 at 80k).
+- The learned belief start has the best early readouts (NLL after 2 cold loops −3.59, against −3.48 for F0 and F1)
+  and the lowest warm–cold KL (0.010, against 0.026 for F0 and 0.017 for F1).
+
+**Why it is closed.**
+- The operator is a way of reusing computation between neighbouring contexts, not a different kind of
+  inference. The fixed point is a function of the data set, as `pfn(D)` is. "Last round's posterior is this
+  round's prior" and consistent chaining hold for the pfn too.
+- Reuse only pays where a forward pass is expensive. At these sizes it costs milliseconds.
+- The remaining angles were not worth pursuing:
+  - Long contexts: the n <= 100, d <= 6 limit was a choice for quick tests, and newer TabPFNs handle large
+    contexts.
+  - Accuracy per parameter: loop2's 0.13 nats may just come from the small, briefly trained reference pfn.
+- The open problems for PFNs as Bayesian models are joint predictives, coherence (the martingale property) and
+  calibration conditional on D. The fixed-point operator does not address them.
+
+**Artifacts.**
+- Code: `experimental/foldin.py`, `experimental/contract.py`, `tasks/eval_*.py`.
+- Notebooks 06–18.
+- Log entries from 2026-12-07 to 2026-12-10.
+- Round-2 checkpoints: `runs/fastfold/pilot_20261210-1742{01,23,45}/0/checkpoint.pt` (step 80 000, code c2ddd43).
+  Local copies are in the foldin worktree; the originals are on ulysses.

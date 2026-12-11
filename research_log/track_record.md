@@ -370,3 +370,16 @@ notebook 08's choice of arm.
   `scripts/fastfold_driver.sh`, which waits for an idle GPU on ulysses (another session's job is on it).
 - Driver started on ulysses 14:01 (PID 2647248, `~/fastfold_driver.log`), code c2ddd43; waiting for the other
   session's GPU jobs. The other session was told.
+
+## 2026-12-11 11:00 — Fold-in avenue closed (user decision); round 2 stopped
+
+- **Stopped:** the user asked to close the avenue. The driver (PID 2647248) and the three round-2 arms with their
+  sweep executors were killed by PID, at steps 87 000 / 84 500 / 86 000. The GPU on ulysses is free.
+- **Kept:** the step-80 000 checkpoints and tracking logs, copied to the foldin worktree's `runs/fastfold/...`.
+  eval_fastfold was not run.
+- **New baseline:** recomputed from `results/eval_contract/pilot_20261210-042300` (`warm__multik`), the
+  no-update baseline shows the first warm loop is worse than not updating in 95% of natural fold-ins at
+  n_old 49.
+- **Recorded:** conclusions in `docs/design/foldin_operator.md` "Outcome"; `2026-12-10_fastfold` §2 and
+  `2026-12-10_eval-fastfold` §2.
+- **Open:** the `just decide` verdicts for the open sweeps are the user's.
